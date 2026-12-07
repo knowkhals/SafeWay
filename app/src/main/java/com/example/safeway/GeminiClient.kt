@@ -12,9 +12,8 @@ import java.net.URL
 
 object GeminiClient {
 
-    // Urutan model yang dicoba. Kalau semuanya gagal (404), cek nama model
-    // yang tersedia di AI Studio lalu ganti daftar ini.
-    private val MODELS = listOf("gemini-3.6-flash", "gemini-3.5-flash-lite")
+    // Urutan model yang dicoba.
+    private val MODELS = listOf("gemini-2.0-flash", "gemini-1.5-flash")
 
     private val main = Handler(Looper.getMainLooper())
 
