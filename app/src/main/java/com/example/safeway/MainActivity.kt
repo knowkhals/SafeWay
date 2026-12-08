@@ -57,6 +57,8 @@ import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
 import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.compass.CompassOverlay
+import org.osmdroid.views.overlay.compass.InternalCompassOrientationProvider
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import java.net.HttpURLConnection
@@ -1058,6 +1060,15 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
             }
         })
         map.overlays.add(tapOverlay)
+
+        val compassOverlay = CompassOverlay(
+            this,
+            InternalCompassOrientationProvider(this),
+            map
+        ).apply {
+            enableCompass()
+        }
+        map.overlays.add(compassOverlay)
 
         populateMarkersOn(map)
         drawActiveRoutesOn(map)
@@ -2433,17 +2444,6 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
         val now = System.currentTimeMillis()
         if (near != null && now - lastVibrateMs > 15_000L) {
             lastVibrateMs = now
-            try {
-                val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    vib?.vibrate(VibrationEffect.createOneShot(350, VibrationEffect.DEFAULT_AMPLITUDE))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vib?.vibrate(350)
-                }
-            } catch (_: SecurityException) {
-                // Izin VIBRATE belum ada di manifest
-            }
             uiHandler.post {
                 Toast.makeText(this, "Perhatian: mendekati area ${near.category} (${near.title})", Toast.LENGTH_SHORT).show()
             }
