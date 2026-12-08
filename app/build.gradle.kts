@@ -4,9 +4,7 @@ plugins {
 
 android {
     namespace = "com.example.safeway"
-    compileSdk {
-        version = release(37)
-    }
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.example.safeway"

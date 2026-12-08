@@ -1,39 +1,40 @@
 package com.example.safeway
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorMatrix
-import android.graphics.ColorMatrixColorFilter
-import android.graphics.Paint
-import android.graphics.Path
-import android.graphics.RectF
-import android.graphics.drawable.BitmapDrawable
-import android.graphics.drawable.ColorDrawable
+import android.graphics.Typeface
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.text.TextUtils
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
-import android.widget.ImageView
+import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.ColorUtils
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -41,2027 +42,2112 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
-import org.osmdroid.events.MapListener
-import org.osmdroid.events.ScrollEvent
-import org.osmdroid.events.ZoomEvent
-import org.osmdroid.util.BoundingBox
+import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.GeoPoint
-import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.util.MapTileIndex
 import org.osmdroid.views.MapView
 import org.osmdroid.views.overlay.MapEventsOverlay
 import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Overlay
 import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.TilesOverlay
 import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
 import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.Executors
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
-private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
-private const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
+class MainActivity : AppCompatActivity(), SensorEventListener {
 
-data class Report(val lat: Double, val lon: Double, val category: String, val time: Long)
-data class SafeHaven(val lat: Double, val lon: Double, val name: String, val type: String)
-data class RawRoute(val points: List<GeoPoint>, val distanceM: Double, val durationS: Double, val tag: String = "")
-data class ScoreResult(val score: Int, val nearby: Int, val safeHavensCount: Int, val counts: Map<String, Int>)
-data class RouteOption(
-    val points: List<GeoPoint>,
-    val distanceM: Double,
-    val durationS: Double,
-    val score: Int,
-    val nearby: Int,
-    val safeHavensCount: Int,
-    val counts: Map<String, Int>,
-    val customTag: String = ""
-)
+    private val prefs by lazy { getSharedPreferences("safeway_data_v2", MODE_PRIVATE) }
+    private val bgExecutor = Executors.newSingleThreadExecutor()
+    private val uiHandler = Handler(Looper.getMainLooper())
 
-class MainActivity : AppCompatActivity() {
+    // Pusat Kampus ITS Surabaya
+    private val defaultOrigin = GeoPoint(-7.2797, 112.7975)
+    private var currentLocation: GeoPoint = defaultOrigin
+    private var selectedDestination: GeoPoint? = null
+    private var selectedDestinationName: String = ""
 
-    companion object {
-        const val NOMINATIM_BASE = "https://nominatim.openstreetmap.org/search"
-        val FOREST_GREEN = Color.parseColor("#15803D")
-        val BRIGHT_GREEN = Color.parseColor("#22C55E")
-        val MINT_SOFT = Color.parseColor("#DCFCE7")
-        val MINT_BORDER = Color.parseColor("#86EFAC")
-    }
-
-    private lateinit var map: MapView
-    private lateinit var uiLayer: FrameLayout
-    private lateinit var topCard: LinearLayout
-    private lateinit var btnBackHome: TextView
-    private lateinit var ivLogo: ImageView
-    private lateinit var tvTitle: TextView
-    private lateinit var tvSubtitle: TextView
-    private lateinit var tvSensor: TextView
-    private lateinit var btnThemeToggle: TextView
-    private lateinit var tabModeDrive: TextView
-    private lateinit var tabModeWalk: TextView
-    private lateinit var tabModeBike: TextView
-    private lateinit var etOrigin: EditText
-    private lateinit var etDestination: EditText
-    private lateinit var btnSwap: TextView
-    private lateinit var btnSearchGo: TextView
-    private lateinit var chipKeputih: TextView
-    private lateinit var chipGebang: TextView
-    private lateinit var chipMulyosari: TextView
-    private lateinit var chipGalaxy: TextView
-    private lateinit var btnReport: TextView
-    private lateinit var btnLocate: ImageView
-    private lateinit var btnSos: TextView
-    private lateinit var sheet: LinearLayout
-    private lateinit var handle: View
-    private lateinit var tvRoute: TextView
-    private lateinit var tvHint: TextView
-    private lateinit var routesBox: LinearLayout
-    private lateinit var tvNote: TextView
-    private lateinit var btnStartTrip: TextView
-    private lateinit var activeTripPanel: LinearLayout
-    private lateinit var tvActiveStatus: TextView
-    private lateinit var tvActiveAlert: TextView
-    private lateinit var btnEndTrip: TextView
-    private lateinit var aiLoading: View
-    private lateinit var tvAiLoading: TextView
-    private lateinit var aiCard: LinearLayout
-    private lateinit var tvAiTitle: TextView
-    private lateinit var tvAi: TextView
-    private lateinit var btnAi: TextView
-    private lateinit var btnPhoto: TextView
-
-    private var selectedTravelMode = "driving"
-    private var isNightMapActive = false
-    private var manualNightOverride: Boolean? = null
-    private var currentLux: Float = 150f
+    // State Aplikasi
+    private var activeTab = 0 // 0=Beranda, 1=Peta, 2=AI, 3=Laporan, 4=Profil
+    private var themeMode = "auto" // auto, light, dark
+    private var currentLux = 180f
+    private var isDark = false
+    private var travelMode = "Motor" // Motor, Jalan Kaki, Sepeda
+    private var sosNumber = "112"
     private var isNavigating = false
-    private var currentDestLabel = "Tujuan Terpilih"
-    private var currentOriginPoint = GeoPoint(-7.2797, 112.7975)
-    private var currentOriginLabel = "Titik Awal"
-    private var currentDestPoint: GeoPoint? = null
-    private var lastAlertedReport: Report? = null
-    private var lastRenderedZoomBucket = -1
+    private var lastVibrateMs = 0L
+    private var pendingCameraAction: String? = null // "ai" atau "report"
 
-    private var sensors: SafetySensors? = null
-    private var sosDialog: AlertDialog? = null
-    private var sosTimer: android.os.CountDownTimer? = null
-
-    private var photoUri: Uri? = null
-    private var photoPoint: GeoPoint? = null
-    private var photoBusy = false
-
-    private var myLocationOverlay: MyLocationNewOverlay? = null
-    private var originMarker: Marker? = null
-    private var destMarker: Marker? = null
-    private val safeHavenMarkers = mutableListOf<Pair<SafeHaven, Marker>>()
-    private val routeOverlays = mutableListOf<Overlay>()
-    private var lastOptions: List<RouteOption> = emptyList()
-    private var bestIndex = 0
-    private var selectedRoute = 0
-    private var aiToken = 0
-
+    // Koleksi Data (menggunakan model dari Models.kt)
     private val reports = mutableListOf<Report>()
-    private val markers = mutableMapOf<Report, Marker>()
+    private val tripHistory = mutableListOf<TripRecord>()
+    private val chatMessages = mutableListOf<ChatMessage>()
+    private var routeOptions = listOf<RouteOption>()
+    private var selectedRouteIndex = 0
+    private var latestWeather: WeatherInfo? = null
+    private var reportFilter = "Semua"
+    private var historyFilter = "Hari Ini"
 
     private val safeHavens = listOf(
-        SafeHaven(-7.2792, 112.7962, "Pos Satpam Utama ITS", "Pos Keamanan"),
-        SafeHaven(-7.2858, 112.7982, "Indomaret Point Keputih 24J", "Minimarket 24 Jam"),
-        SafeHaven(-7.2838, 112.7922, "Alfamart Gebang Lor 24J", "Minimarket 24 Jam"),
-        SafeHaven(-7.2725, 112.7935, "RS Universitas Airlangga", "Fasilitas Kesehatan")
+        SafeHaven("Pos Satpam Gerbang Utama ITS", "Pos 24 Jam", -7.2818, 112.7948),
+        SafeHaven("Indomaret Point Keputih", "Minimarket 24 Jam", -7.2875, 112.8012),
+        SafeHaven("Alfamart Gebang Putih", "Minimarket 24 Jam", -7.2839, 112.7905),
+        SafeHaven("Pos Polisi Mulyosari", "Pos Keamanan", -7.2692, 112.7960)
     )
 
-    private val categories = arrayOf(
-        "Jalan gelap (tanpa lampu)",
-        "Sepi / minim keramaian",
-        "Rawan kriminal",
-        "Jalan rusak / berlubang"
+    private val quickDestinations = listOf(
+        Triple("Keputih", "keputih", GeoPoint(-7.2912, 112.8024)),
+        Triple("Gebang", "gebang", GeoPoint(-7.2845, 112.7892)),
+        Triple("Mulyosari", "mulyosari", GeoPoint(-7.2678, 112.7964)),
+        Triple("Galaxy Mall", "mall", GeoPoint(-7.2756, 112.7808))
     )
 
-    private val prefs by lazy { getSharedPreferences("safeway_data", MODE_PRIVATE) }
+    // Views
+    private lateinit var rootContainer: FrameLayout
+    private lateinit var pageContainer: FrameLayout
+    private lateinit var bottomNavContainer: LinearLayout
+    private var miniMapView: MapView? = null
+    private var mainMapView: MapView? = null
+    private var locationOverlay: MyLocationNewOverlay? = null
+    private var sensorManager: SensorManager? = null
+    private var lightSensor: Sensor? = null
 
-    private val locationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) setupLocation()
-            else Toast.makeText(this, "Izin lokasi dibutuhkan untuk SafeWay", Toast.LENGTH_LONG).show()
-        }
+    private var topInsetPx = 0
+    private var bottomInsetPx = 0
 
-    private val takePhoto =
-        registerForActivityResult(ActivityResultContracts.TakePicture()) { success ->
-            val uri = photoUri
-            if (success && uri != null) analyzePhoto(uri)
-            else if (uri != null) Thread { deletePhoto(uri) }.start()
+    // Permissions & Camera Launchers
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        if (results[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+            locationOverlay?.enableMyLocation()
         }
+        if (results[Manifest.permission.CAMERA] == true && pendingCameraAction != null) {
+            val action = pendingCameraAction
+            pendingCameraAction = null
+            if (action == "ai") {
+                cameraForAiLauncher.launch(null)
+            } else if (action == "report") {
+                cameraForReportLauncher.launch(null)
+            }
+        } else {
+            pendingCameraAction = null
+        }
+    }
+
+    private val cameraForAiLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap: Bitmap? ->
+        if (bitmap != null) {
+            handleCameraAiCheck(bitmap)
+        }
+    }
+
+    private val cameraForReportLauncher = registerForActivityResult(
+        ActivityResultContracts.TakePicturePreview()
+    ) { bitmap: Bitmap? ->
+        if (bitmap != null) {
+            Toast.makeText(this, "Foto jalan berhasil diambil! Pilih kategori laporan.", Toast.LENGTH_SHORT).show()
+            showCategoryDialog(currentLocation, hasPhoto = true)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-
-        val osmdroidBasePath = File(cacheDir, "osmdroid")
-        osmdroidBasePath.deleteRecursively()
-        val osmdroidTileCache = File(osmdroidBasePath, "tiles").apply { mkdirs() }
-
-        Configuration.getInstance().load(applicationContext, getSharedPreferences("osmdroid", MODE_PRIVATE))
-        Configuration.getInstance().osmdroidBasePath = osmdroidBasePath
-        Configuration.getInstance().osmdroidTileCache = osmdroidTileCache
-        Configuration.getInstance().userAgentValue = "SafeWayApp/1.0 (tugas kuliah ITS Surabaya; Tiara)"
-
-        Ui.init(this)
-        setContentView(R.layout.activity_main)
         supportActionBar?.hide()
-        WindowCompat.getInsetsController(window, window.decorView)?.isAppearanceLightStatusBars = true
 
-        bindViews()
-        styleUi()
-        setupInsets()
-        setupMap()
-        setupActions()
+        // Wajib dipanggil sebelum MapView dibuat agar tile peta tidak terblokir
+        val appCtx = applicationContext
+        Configuration.getInstance().load(appCtx, appCtx.getSharedPreferences("osmdroid_cfg", MODE_PRIVATE))
+        Configuration.getInstance().userAgentValue = "SafeWayITS/2.0 (${appCtx.packageName})"
 
-        sensors = SafetySensors(
-            this,
-            onLight = { lux -> updateLight(lux) },
-            onImpact = { startSos(true) }
-        )
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        setContentView(R.layout.activity_main)
 
-        loadReports()
-        seedInitialReportsIfEmpty()
-        reports.forEach { addMarker(it) }
-        renderSafeHavenMarkers()
-        placeDefaultOriginPin(currentOriginPoint, currentOriginLabel)
-        refreshAllMarkerScales(map.zoomLevelDouble)
+        loadPersistedState()
+        setupSensors()
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
-            setupLocation()
-        } else {
-            locationPermission.launch(Manifest.permission.ACCESS_FINE_LOCATION)
-        }
-    }
+        rootContainer = findViewById(R.id.rootContainer)
 
-    private fun bindViews() {
-        map = findViewById(R.id.map)
-        uiLayer = findViewById(R.id.uiLayer)
-        topCard = findViewById(R.id.topCard)
-        btnBackHome = findViewById(R.id.btnBackHome)
-        ivLogo = findViewById(R.id.ivLogo)
-        tvTitle = findViewById(R.id.tvTitle)
-        tvSubtitle = findViewById(R.id.tvSubtitle)
-        tvSensor = findViewById(R.id.tvSensor)
-        btnThemeToggle = findViewById(R.id.btnThemeToggle)
-        tabModeDrive = findViewById(R.id.tabModeDrive)
-        tabModeWalk = findViewById(R.id.tabModeWalk)
-        tabModeBike = findViewById(R.id.tabModeBike)
-        etOrigin = findViewById(R.id.etOrigin)
-        etDestination = findViewById(R.id.etDestination)
-        btnSwap = findViewById(R.id.btnSwap)
-        btnSearchGo = findViewById(R.id.btnSearchGo)
-        chipKeputih = findViewById(R.id.chipKeputih)
-        chipGebang = findViewById(R.id.chipGebang)
-        chipMulyosari = findViewById(R.id.chipMulyosari)
-        chipGalaxy = findViewById(R.id.chipGalaxy)
-        btnReport = findViewById(R.id.btnReport)
-        btnLocate = findViewById(R.id.btnLocate)
-        btnSos = findViewById(R.id.btnSos)
-        sheet = findViewById(R.id.sheet)
-        handle = findViewById(R.id.handle)
-        tvRoute = findViewById(R.id.tvRoute)
-        tvHint = findViewById(R.id.tvHint)
-        routesBox = findViewById(R.id.routesBox)
-        tvNote = findViewById(R.id.tvNote)
-        btnStartTrip = findViewById(R.id.btnStartTrip)
-        activeTripPanel = findViewById(R.id.activeTripPanel)
-        tvActiveStatus = findViewById(R.id.tvActiveStatus)
-        tvActiveAlert = findViewById(R.id.tvActiveAlert)
-        btnEndTrip = findViewById(R.id.btnEndTrip)
-        aiLoading = findViewById(R.id.aiLoading)
-        tvAiLoading = findViewById(R.id.tvAiLoading)
-        aiCard = findViewById(R.id.aiCard)
-        tvAiTitle = findViewById(R.id.tvAiTitle)
-        tvAi = findViewById(R.id.tvAi)
-        btnAi = findViewById(R.id.btnAi)
-        btnPhoto = findViewById(R.id.btnPhoto)
-    }
-
-    private fun styleUi() {
-        topCard.background = Ui.round(Ui.WHITE, 22)
-        topCard.elevation = Ui.dp(8).toFloat()
-
-        btnBackHome.setTextColor(Ui.INK); Ui.bold(btnBackHome)
-        btnBackHome.background = Ui.ripple(Ui.oval(Ui.CHIP))
-
-        ivLogo.background = Ui.oval(FOREST_GREEN)
-        ivLogo.setImageDrawable(Ui.icon(this, R.drawable.ic_shield, Ui.WHITE))
-        tvTitle.setTextColor(Ui.INK); Ui.bold(tvTitle)
-        tvSubtitle.setTextColor(Ui.SLATE); Ui.reg(tvSubtitle)
-        tvSensor.setTextColor(Ui.SLATE); Ui.semi(tvSensor)
-        tvSensor.background = Ui.round(Ui.CHIP, 12)
-
-        btnThemeToggle.setTextColor(Ui.INK); Ui.semi(btnThemeToggle)
-        btnThemeToggle.background = Ui.ripple(Ui.round(Ui.CHIP, 12))
-
-        etOrigin.setTextColor(Ui.INK); etOrigin.setHintTextColor(Ui.SLATE)
-        etOrigin.background = Ui.round(Ui.CHIP, 10)
-        etDestination.setTextColor(Ui.INK); etDestination.setHintTextColor(Ui.SLATE)
-        etDestination.background = Ui.round(Ui.WHITE, 10, FOREST_GREEN, 2)
-
-        btnSwap.setTextColor(Ui.INK); Ui.bold(btnSwap)
-        btnSwap.background = Ui.ripple(Ui.round(Ui.CHIP, 10))
-        btnSearchGo.setTextColor(Color.WHITE); Ui.semi(btnSearchGo)
-        btnSearchGo.background = Ui.ripple(Ui.round(FOREST_GREEN, 10), Color.parseColor("#33FFFFFF"))
-
-        listOf(chipKeputih, chipGebang, chipMulyosari, chipGalaxy).forEach { chip ->
-            chip.setTextColor(FOREST_GREEN); Ui.semi(chip)
-            chip.background = Ui.ripple(Ui.round(MINT_SOFT, 10, MINT_BORDER, 1))
-        }
-
-        btnReport.background = Ui.ripple(Ui.round(Ui.WHITE, 24))
-        btnReport.elevation = Ui.dp(6).toFloat()
-        btnReport.setTextColor(Ui.INK); Ui.semi(btnReport)
-        Ui.startIcon(btnReport, Ui.icon(this, R.drawable.ic_plus, Ui.INK), 16, 6)
-
-        btnLocate.background = Ui.ripple(Ui.oval(Ui.WHITE))
-        btnLocate.elevation = Ui.dp(6).toFloat()
-        btnLocate.setImageDrawable(Ui.icon(this, R.drawable.ic_locate, Ui.INK))
-
-        btnSos.background = Ui.ripple(Ui.oval(Ui.DANGER), Color.parseColor("#33FFFFFF"))
-        btnSos.elevation = Ui.dp(6).toFloat()
-        btnSos.setTextColor(Color.WHITE); Ui.bold(btnSos)
-
-        sheet.background = Ui.topRound(Ui.WHITE, 28)
-        sheet.elevation = Ui.dp(16).toFloat()
-        handle.background = Ui.round(Ui.LINE, 2)
-        tvRoute.setTextColor(Ui.INK); Ui.bold(tvRoute)
-        tvHint.setTextColor(Ui.SLATE); Ui.reg(tvHint)
-        tvNote.setTextColor(Ui.SLATE); Ui.reg(tvNote)
-        tvAiLoading.setTextColor(Ui.SLATE); Ui.reg(tvAiLoading)
-
-        btnStartTrip.setTextColor(Color.WHITE); Ui.bold(btnStartTrip)
-        btnStartTrip.background = Ui.ripple(Ui.round(FOREST_GREEN, 14), Color.parseColor("#33FFFFFF"))
-
-        activeTripPanel.background = Ui.round(MINT_SOFT, 16, FOREST_GREEN, 1)
-        tvActiveStatus.setTextColor(FOREST_GREEN); Ui.bold(tvActiveStatus)
-        tvActiveAlert.setTextColor(Ui.INK); Ui.reg(tvActiveAlert)
-        btnEndTrip.setTextColor(Color.WHITE); Ui.bold(btnEndTrip)
-        btnEndTrip.background = Ui.ripple(Ui.round(Ui.DANGER, 12), Color.parseColor("#33FFFFFF"))
-
-        aiCard.background = Ui.round(Ui.BRAND_SOFT, 16)
-        tvAiTitle.setTextColor(Ui.BRAND); Ui.semi(tvAiTitle)
-        Ui.startIcon(tvAiTitle, Ui.icon(this, R.drawable.ic_spark, Ui.BRAND), 14, 6)
-        tvAi.setTextColor(Ui.INK); Ui.reg(tvAi)
-
-        btnAi.background = Ui.ripple(Ui.round(Ui.INK, 14), Color.parseColor("#33FFFFFF"))
-        btnAi.setTextColor(Color.WHITE); Ui.semi(btnAi)
-        Ui.startIcon(btnAi, Ui.icon(this, R.drawable.ic_spark, Color.WHITE), 16, 8)
-        enableBtn(btnAi, false)
-
-        btnPhoto.background = Ui.ripple(Ui.round(Ui.CHIP, 14))
-        btnPhoto.setTextColor(Ui.INK); Ui.semi(btnPhoto)
-        Ui.startIcon(btnPhoto, Ui.icon(this, R.drawable.ic_camera, Ui.INK), 16, 8)
-
-        updateModeTabStyles()
-    }
-
-    private fun updateModeTabStyles() {
-        val pairs = listOf(tabModeDrive to "driving", tabModeWalk to "foot", tabModeBike to "bike")
-        pairs.forEach { (tv, mode) ->
-            Ui.semi(tv)
-            if (mode == selectedTravelMode) {
-                if (isNightMapActive) {
-                    tv.setTextColor(Color.parseColor("#86EFAC"))
-                    tv.background = Ui.round(Color.parseColor("#14532D"), 12)
-                } else {
-                    tv.setTextColor(FOREST_GREEN)
-                    tv.background = Ui.round(MINT_SOFT, 12)
-                }
-            } else {
-                tv.setTextColor(if (isNightMapActive) Color.parseColor("#CBD5E1") else Ui.SLATE)
-                tv.background = Ui.round(if (isNightMapActive) Color.parseColor("#1E293B") else Ui.CHIP, 12)
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { _, insets ->
+            val sysBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            if (topInsetPx != sysBars.top || bottomInsetPx != sysBars.bottom) {
+                topInsetPx = sysBars.top
+                bottomInsetPx = sysBars.bottom
+                rebuildShell()
             }
-        }
-    }
-
-    private fun setupInsets() {
-        ViewCompat.setOnApplyWindowInsetsListener(uiLayer) { _, insets ->
-            val b = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            uiLayer.setPadding(b.left, b.top, b.right, 0)
-            sheet.setPadding(Ui.dp(18), Ui.dp(10), Ui.dp(18), Ui.dp(18) + b.bottom)
             insets
         }
+
+        rebuildShell()
+        requestNeededPermissions()
+        refreshWeather()
     }
 
-    private fun setupMap() {
-        map.zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-        map.setTileSource(
-            org.osmdroid.tileprovider.tilesource.XYTileSource(
-                "MapTilerStreets", 0, 20, 256, ".png?key=" + Secrets.MAPTILER_KEY,
-                arrayOf("https://api.maptiler.com/maps/streets-v2/256/")
-            )
-        )
-        map.maxZoomLevel = 19.0
-        map.setMultiTouchControls(true)
-        map.isTilesScaledToDpi = true
+    private fun loadPersistedState() {
+        themeMode = prefs.getString("theme_mode", "auto") ?: "auto"
+        travelMode = prefs.getString("default_mode", "Motor") ?: "Motor"
+        sosNumber = prefs.getString("sos_number", "112") ?: "112"
+        isDark = computeIsDark()
 
-        applyDayMapFilter()
-        map.controller.setZoom(16.0)
-        map.controller.setCenter(GeoPoint(-7.2797, 112.7975))
-
-        map.addMapListener(object : MapListener {
-            override fun onScroll(event: ScrollEvent?): Boolean = false
-            override fun onZoom(event: ZoomEvent?): Boolean {
-                val z = event?.zoomLevel ?: map.zoomLevelDouble
-                refreshAllMarkerScales(z)
-                return false
-            }
-        })
-
-        val receiver = object : MapEventsReceiver {
-            override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
-                if (isNavigating) return true
-                p?.let {
-                    currentDestLabel = "Titik Peta"
-                    etDestination.setText(String.format(Locale.US, "%.5f, %.5f", it.latitude, it.longitude))
-                    setDestination(it, null)
-                }
-                return true
-            }
-
-            override fun longPressHelper(p: GeoPoint?): Boolean {
-                p?.let { showCategoryDialog(it) }
-                return true
-            }
-        }
-        map.overlays.add(MapEventsOverlay(receiver))
-    }
-
-    private fun getMarkerScaleForZoom(zoom: Double): Float = when {
-        zoom >= 16.5 -> 0.88f
-        zoom >= 15.5 -> 0.72f
-        zoom >= 14.5 -> 0.56f
-        zoom >= 13.5 -> 0.44f
-        else -> 0.34f
-    }
-
-    private fun refreshAllMarkerScales(zoom: Double) {
-        val bucket = (zoom * 2).toInt()
-        if (bucket == lastRenderedZoomBucket) return
-        lastRenderedZoomBucket = bucket
-
-        val scale = getMarkerScaleForZoom(zoom)
-        val showLabels = zoom >= 15.3
-
-        originMarker?.let {
-            it.icon = createIllustratedOriginIcon(currentOriginLabel, scale, showLabels)
-            it.setAnchor(Marker.ANCHOR_CENTER, if (showLabels) 0.56f else 0.88f)
-        }
-        destMarker?.let {
-            it.icon = createIllustratedDestIcon(currentDestLabel, scale, showLabels)
-            it.setAnchor(Marker.ANCHOR_CENTER, if (showLabels) 0.56f else 0.88f)
-        }
-        safeHavenMarkers.forEach { (haven, marker) ->
-            marker.icon = createIllustratedSafeHavenIcon(haven, scale, showLabels)
-            marker.setAnchor(Marker.ANCHOR_CENTER, if (showLabels) 0.55f else 0.85f)
-        }
-        markers.forEach { (report, marker) ->
-            marker.icon = createIllustratedHazardIcon(report.category, scale)
-            marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-        }
-        map.invalidate()
-    }
-
-    private fun applyDayMapFilter() {
-        val cm = ColorMatrix()
-        cm.setSaturation(0.35f)
-        val lighten = ColorMatrix(
-            floatArrayOf(
-                0.96f, 0f, 0f, 0f, 8f,
-                0f, 0.96f, 0f, 0f, 8f,
-                0f, 0f, 0.96f, 0f, 8f,
-                0f, 0f, 0f, 1f, 0f
-            )
-        )
-        cm.postConcat(lighten)
-        map.overlayManager.tilesOverlay.setColorFilter(ColorMatrixColorFilter(cm))
-    }
-
-    private fun applyThemeMode(enableNight: Boolean, manual: Boolean = false) {
-        if (isNightMapActive == enableNight && !manual) return
-        isNightMapActive = enableNight
-
-        // Ubah warna status bar system icons agar terbaca kontras
-        WindowCompat.getInsetsController(window, window.decorView)?.isAppearanceLightStatusBars = !enableNight
-
-        if (enableNight) {
-            val darkSurface = Color.parseColor("#0F172A")
-            val darkCard = Color.parseColor("#1E293B")
-            val darkBorder = Color.parseColor("#334155")
-            val lightText = Color.parseColor("#F8FAFC")
-            val mutedText = Color.parseColor("#94A3B8")
-
-            map.overlayManager.tilesOverlay.setColorFilter(TilesOverlay.INVERT_COLORS)
-            topCard.background = Ui.round(darkSurface, 22)
-            sheet.background = Ui.topRound(darkSurface, 28)
-            handle.background = Ui.round(darkBorder, 2)
-
-            btnBackHome.setTextColor(lightText)
-            btnBackHome.background = Ui.ripple(Ui.oval(darkCard))
-
-            tvTitle.setTextColor(lightText)
-            tvSubtitle.setTextColor(mutedText)
-            tvRoute.setTextColor(lightText)
-            tvHint.setTextColor(mutedText)
-            tvNote.setTextColor(mutedText)
-            tvAiLoading.setTextColor(mutedText)
-
-            etOrigin.setTextColor(lightText); etOrigin.setHintTextColor(mutedText)
-            etOrigin.background = Ui.round(darkCard, 10)
-            etDestination.setTextColor(lightText); etDestination.setHintTextColor(mutedText)
-            etDestination.background = Ui.round(darkCard, 10, BRIGHT_GREEN, 2)
-
-            btnSwap.setTextColor(lightText)
-            btnSwap.background = Ui.ripple(Ui.round(darkCard, 10))
-
-            listOf(chipKeputih, chipGebang, chipMulyosari, chipGalaxy).forEach { chip ->
-                chip.setTextColor(Color.parseColor("#86EFAC"))
-                chip.background = Ui.ripple(Ui.round(Color.parseColor("#143326"), 10, Color.parseColor("#166534"), 1))
-            }
-
-            // Floating Action Buttons (Lapor Titik & Locate) -> Full Dark
-            btnReport.background = Ui.ripple(Ui.round(darkCard, 24, darkBorder, 1))
-            btnReport.setTextColor(lightText)
-            Ui.startIcon(btnReport, Ui.icon(this, R.drawable.ic_plus, lightText), 16, 6)
-
-            btnLocate.background = Ui.ripple(Ui.oval(darkCard))
-            btnLocate.setImageDrawable(Ui.icon(this, R.drawable.ic_locate, lightText))
-
-            // Panel Navigasi Aktif & Kartu AI -> Full Dark
-            activeTripPanel.background = Ui.round(Color.parseColor("#143326"), 16, BRIGHT_GREEN, 1)
-            tvActiveStatus.setTextColor(Color.parseColor("#86EFAC"))
-            tvActiveAlert.setTextColor(lightText)
-
-            aiCard.background = Ui.round(Color.parseColor("#1E1B4B"), 16, Color.parseColor("#4338CA"), 1)
-            tvAiTitle.setTextColor(Color.parseColor("#A5B4FC"))
-            Ui.startIcon(tvAiTitle, Ui.icon(this, R.drawable.ic_spark, Color.parseColor("#A5B4FC")), 14, 6)
-            tvAi.setTextColor(lightText)
-
-            // Tombol Bawah (Analisis AI & Foto & Lapor) -> Full Dark
-            btnAi.background = Ui.ripple(Ui.round(darkCard, 14, darkBorder, 1), Color.parseColor("#33FFFFFF"))
-            btnAi.setTextColor(lightText)
-            Ui.startIcon(btnAi, Ui.icon(this, R.drawable.ic_spark, Color.parseColor("#A5B4FC")), 16, 8)
-
-            btnPhoto.background = Ui.ripple(Ui.round(darkCard, 14, darkBorder, 1), Color.parseColor("#33FFFFFF"))
-            btnPhoto.setTextColor(lightText)
-            Ui.startIcon(btnPhoto, Ui.icon(this, R.drawable.ic_camera, lightText), 16, 8)
-
-            btnThemeToggle.text = "Light"
-            btnThemeToggle.setTextColor(darkSurface)
-            btnThemeToggle.background = Ui.ripple(Ui.round(lightText, 12))
-            if (manual) Toast.makeText(this, "Night Mode Aktif", Toast.LENGTH_SHORT).show()
-        } else {
-            applyDayMapFilter()
-            topCard.background = Ui.round(Ui.WHITE, 22)
-            sheet.background = Ui.topRound(Ui.WHITE, 28)
-            handle.background = Ui.round(Ui.LINE, 2)
-
-            btnBackHome.setTextColor(Ui.INK)
-            btnBackHome.background = Ui.ripple(Ui.oval(Ui.CHIP))
-
-            tvTitle.setTextColor(Ui.INK)
-            tvSubtitle.setTextColor(Ui.SLATE)
-            tvRoute.setTextColor(Ui.INK)
-            tvHint.setTextColor(Ui.SLATE)
-            tvNote.setTextColor(Ui.SLATE)
-            tvAiLoading.setTextColor(Ui.SLATE)
-
-            etOrigin.setTextColor(Ui.INK); etOrigin.setHintTextColor(Ui.SLATE)
-            etOrigin.background = Ui.round(Ui.CHIP, 10)
-            etDestination.setTextColor(Ui.INK); etDestination.setHintTextColor(Ui.SLATE)
-            etDestination.background = Ui.round(Ui.WHITE, 10, FOREST_GREEN, 2)
-
-            btnSwap.setTextColor(Ui.INK)
-            btnSwap.background = Ui.ripple(Ui.round(Ui.CHIP, 10))
-
-            listOf(chipKeputih, chipGebang, chipMulyosari, chipGalaxy).forEach { chip ->
-                chip.setTextColor(FOREST_GREEN)
-                chip.background = Ui.ripple(Ui.round(MINT_SOFT, 10, MINT_BORDER, 1))
-            }
-
-            btnReport.background = Ui.ripple(Ui.round(Ui.WHITE, 24))
-            btnReport.setTextColor(Ui.INK)
-            Ui.startIcon(btnReport, Ui.icon(this, R.drawable.ic_plus, Ui.INK), 16, 6)
-
-            btnLocate.background = Ui.ripple(Ui.oval(Ui.WHITE))
-            btnLocate.setImageDrawable(Ui.icon(this, R.drawable.ic_locate, Ui.INK))
-
-            activeTripPanel.background = Ui.round(MINT_SOFT, 16, FOREST_GREEN, 1)
-            tvActiveStatus.setTextColor(FOREST_GREEN)
-            tvActiveAlert.setTextColor(Ui.INK)
-
-            aiCard.background = Ui.round(Ui.BRAND_SOFT, 16)
-            tvAiTitle.setTextColor(Ui.BRAND)
-            Ui.startIcon(tvAiTitle, Ui.icon(this, R.drawable.ic_spark, Ui.BRAND), 14, 6)
-            tvAi.setTextColor(Ui.INK)
-
-            btnAi.background = Ui.ripple(Ui.round(Ui.INK, 14), Color.parseColor("#33FFFFFF"))
-            btnAi.setTextColor(Color.WHITE)
-            Ui.startIcon(btnAi, Ui.icon(this, R.drawable.ic_spark, Color.WHITE), 16, 8)
-
-            btnPhoto.background = Ui.ripple(Ui.round(Ui.CHIP, 14))
-            btnPhoto.setTextColor(Ui.INK)
-            Ui.startIcon(btnPhoto, Ui.icon(this, R.drawable.ic_camera, Ui.INK), 16, 8)
-
-            btnThemeToggle.text = "Night"
-            btnThemeToggle.setTextColor(Ui.INK)
-            btnThemeToggle.background = Ui.ripple(Ui.round(Ui.CHIP, 12))
-            if (manual) Toast.makeText(this, "Light Mode Aktif", Toast.LENGTH_SHORT).show()
-        }
-        updateModeTabStyles()
-        if (lastOptions.isNotEmpty()) renderRoutes()
-        map.invalidate()
-    }
-
-    private fun setupActions() {
-        btnBackHome.setOnClickListener {
-            val intent = Intent(this, WelcomeActivity::class.java)
-            startActivity(intent)
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out)
-            finish()
-        }
-
-        // Tekan lama judul SafeWay untuk melihat Legenda Peta
-        tvTitle.setOnLongClickListener {
-            showLegendDialog()
-            true
-        }
-
-        btnThemeToggle.setOnClickListener {
-            val next = !isNightMapActive
-            manualNightOverride = next
-            applyThemeMode(next, manual = true)
-        }
-        tabModeDrive.setOnClickListener { switchTravelMode("driving") }
-        tabModeWalk.setOnClickListener { switchTravelMode("foot") }
-        tabModeBike.setOnClickListener { switchTravelMode("bike") }
-
-        btnSwap.setOnClickListener {
-            val temp = etOrigin.text.toString()
-            etOrigin.setText(etDestination.text.toString())
-            etDestination.setText(temp)
-        }
-        btnSearchGo.setOnClickListener { executeTextRouting() }
-        etDestination.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                executeTextRouting()
-                true
-            } else false
-        }
-
-        chipKeputih.setOnClickListener { selectPreset("Keputih", GeoPoint(-7.2915, 112.8012)) }
-        chipGebang.setOnClickListener { selectPreset("Gebang", GeoPoint(-7.2848, 112.7918)) }
-        chipMulyosari.setOnClickListener { selectPreset("Mulyosari", GeoPoint(-7.2690, 112.7965)) }
-        chipGalaxy.setOnClickListener { selectPreset("Galaxy Mall", GeoPoint(-7.2756, 112.7812)) }
-
-        btnStartTrip.setOnClickListener { startActiveNavigation() }
-        btnEndTrip.setOnClickListener { stopActiveNavigation() }
-
-        btnReport.setOnClickListener {
-            val loc = myLocationOverlay?.myLocation
-            val pt = if (loc != null && loc.latitude < -6.0 && loc.latitude > -8.5) {
-                GeoPoint(loc.latitude, loc.longitude)
-            } else {
-                currentOriginPoint
-            }
-            showCategoryDialog(pt)
-        }
-        btnLocate.setOnClickListener {
-            val loc = myLocationOverlay?.myLocation
-            val target = if (loc != null && loc.latitude < -6.0 && loc.latitude > -8.5) {
-                GeoPoint(loc.latitude, loc.longitude)
-            } else {
-                GeoPoint(-7.2797, 112.7975)
-            }
-            map.controller.setZoom(17.0)
-            map.controller.animateTo(target)
-        }
-        btnSos.setOnClickListener { startSos(false) }
-        btnSos.setOnLongClickListener { askContact { }; true }
-        btnAi.setOnClickListener { askAi() }
-        btnPhoto.setOnClickListener { startPhoto() }
-    }
-
-    private fun calculateRealisticDurationSeconds(distanceM: Double, mode: String): Double {
-        val speedMetersPerSec = when (mode) {
-            "foot" -> 1.33   // ~4.8 km/jam (Jalan Kaki)
-            "bike" -> 3.89   // ~14 km/jam (Sepeda)
-            else -> 8.89     // ~32 km/jam (Motor)
-        }
-        return (distanceM / speedMetersPerSec).coerceAtLeast(60.0)
-    }
-
-    private fun switchTravelMode(mode: String) {
-        if (selectedTravelMode == mode) return
-        selectedTravelMode = mode
-        updateModeTabStyles()
-
-        if (lastOptions.isNotEmpty()) {
-            // Hitung ulang durasi & skor karena risiko jalan kaki/sepeda berbeda dari motor
-            lastOptions = lastOptions.map { opt ->
-                val s = computeScore(opt.points)
-                opt.copy(
-                    durationS = calculateRealisticDurationSeconds(opt.distanceM, mode),
-                    score = s.score
+        // Load Reports
+        val repJson = prefs.getString("reports_json", null)
+        reports.clear()
+        if (repJson != null) {
+            val arr = JSONArray(repJson)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                reports.add(
+                    Report(
+                        o.getString("id"),
+                        o.getString("category"),
+                        o.getString("title"),
+                        o.getString("description"),
+                        o.getDouble("lat"),
+                        o.getDouble("lon"),
+                        o.getLong("timestamp")
+                    )
                 )
             }
-            bestIndex = lastOptions.indices.maxByOrNull { lastOptions[it].score } ?: 0
-            selectedRoute = bestIndex
-            tvSubtitle.text = "Rute paling aman: skor ${lastOptions[bestIndex].score}/100"
-            renderRoutes()
-        } else if (etDestination.text.toString().trim().isNotEmpty()) {
-            executeTextRouting()
-        }
-    }
-
-    private fun selectPreset(name: String, point: GeoPoint) {
-        etDestination.setText(name)
-        currentDestLabel = name
-        setDestination(point, null)
-    }
-
-    private fun startActiveNavigation() {
-        if (lastOptions.isEmpty()) return
-        isNavigating = true
-        val chosen = lastOptions[selectedRoute]
-
-        routesBox.visibility = View.GONE
-        btnStartTrip.visibility = View.GONE
-        aiCard.visibility = View.GONE
-        tvNote.visibility = View.GONE
-
-        val mnt = (chosen.durationS / 60).toInt().coerceAtLeast(1)
-        val km = String.format(Locale("id", "ID"), "%.1f", chosen.distanceM / 1000)
-        val modeLabel = when (selectedTravelMode) {
-            "foot" -> "Jalan Kaki"
-            "bike" -> "Sepeda"
-            else -> "Motor"
-        }
-        setHeading("Menuju $currentDestLabel", "$modeLabel · $km km (~$mnt mnt) · Skor ${chosen.score}/100")
-
-        tvActiveStatus.text = "Navigasi Real-Time Aktif · Radar & SOS Siaga"
-        tvActiveAlert.text = if (chosen.nearby > 0) {
-            "Radar aktif: Terdapat ${chosen.nearby} titik rawan di sekitar rute ini. HP akan bergetar 100m sebelum titik rawan."
         } else {
-            "Jalur terpantau aman dan melewati ${chosen.safeHavensCount} pos aman 24 jam."
-        }
-        activeTripPanel.visibility = View.VISIBLE
-
-        val loc = myLocationOverlay?.myLocation
-        val focus = if (loc != null && loc.latitude < -6.0 && loc.latitude > -8.5) {
-            GeoPoint(loc.latitude, loc.longitude)
-        } else {
-            chosen.points.first()
-        }
-        map.controller.setZoom(17.5)
-        map.controller.animateTo(focus)
-    }
-
-    private fun stopActiveNavigation() {
-        isNavigating = false
-        lastAlertedReport = null
-        activeTripPanel.visibility = View.GONE
-        if (lastOptions.isNotEmpty()) {
-            setHeading("Pilih rute ke $currentDestLabel", null)
-            routesBox.visibility = View.VISIBLE
-            btnStartTrip.visibility = View.VISIBLE
-            tvNote.visibility = View.VISIBLE
-        }
-        Toast.makeText(this, "Perjalanan selesai. Terima kasih telah memakai SafeWay!", Toast.LENGTH_SHORT).show()
-    }
-
-    private fun checkProximityToHazards(currentPos: GeoPoint) {
-        if (!isNavigating) return
-        for (r in reports) {
-            val dist = currentPos.distanceToAsDouble(GeoPoint(r.lat, r.lon))
-            if (dist <= 100.0 && lastAlertedReport != r) {
-                lastAlertedReport = r
-                tvActiveAlert.text = "PERINGATAN REAL-TIME (${dist.toInt()}m): ${r.category}. Tingkatkan kewaspadaan!"
-                val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                vib?.vibrate(VibrationEffect.createOneShot(400, VibrationEffect.DEFAULT_AMPLITUDE))
-                Toast.makeText(this, "Waspada: ${r.category} di depan (${dist.toInt()}m)", Toast.LENGTH_LONG).show()
-                break
-            }
-        }
-    }
-
-    // =========================================================================
-    // DIALOG LAPOR KONDISI JALAN (MENGIKUTI LIGHT / NIGHT MODE SECARA PENUH)
-    // =========================================================================
-
-    private fun createCategoryCardIcon(index: Int): BitmapDrawable {
-        val d = resources.displayMetrics.density
-        val size = (44 * d).toInt()
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cx = size / 2f
-        val cy = size / 2f
-
-        val (bgSoft, fgColor) = if (isNightMapActive) {
-            when (index) {
-                0 -> Pair(Color.parseColor("#334155"), Color.parseColor("#E2E8F0"))
-                1 -> Pair(Color.parseColor("#3B0764"), Color.parseColor("#D8B4FE"))
-                2 -> Pair(Color.parseColor("#450A0A"), Color.parseColor("#FCA5A5"))
-                else -> Pair(Color.parseColor("#451A03"), Color.parseColor("#FCD34D"))
-            }
-        } else {
-            when (index) {
-                0 -> Pair(Color.parseColor("#E2E8F0"), Color.parseColor("#334155"))
-                1 -> Pair(Color.parseColor("#EDE9FE"), Color.parseColor("#7C3AED"))
-                2 -> Pair(Color.parseColor("#FEE2E2"), Color.parseColor("#DC2626"))
-                else -> Pair(Color.parseColor("#FEF3C7"), Color.parseColor("#D97706"))
-            }
-        }
-
-        p.color = bgSoft
-        c.drawCircle(cx, cy, 20 * d, p)
-
-        when (index) {
-            0 -> {
-                p.color = fgColor
-                c.drawCircle(cx - 2 * d, cy, 9 * d, p)
-                p.color = bgSoft
-                c.drawCircle(cx + 3 * d, cy - 2 * d, 7.5f * d, p)
-                p.color = fgColor
-                c.drawCircle(cx + 7 * d, cy - 5 * d, 1.8f * d, p)
-            }
-            1 -> {
-                p.color = fgColor
-                c.drawCircle(cx, cy - 5 * d, 4.2f * d, p)
-                val body = RectF(cx - 7.5f * d, cy + 1 * d, cx + 7.5f * d, cy + 11 * d)
-                c.drawRoundRect(body, 6 * d, 6 * d, p)
-            }
-            2 -> {
-                p.color = fgColor
-                val tri = Path().apply {
-                    moveTo(cx, cy - 10 * d)
-                    lineTo(cx - 10 * d, cy + 8 * d)
-                    lineTo(cx + 10 * d, cy + 8 * d)
-                    close()
-                }
-                c.drawPath(tri, p)
-                p.color = if (isNightMapActive) Color.parseColor("#0F172A") else Color.WHITE
-                c.drawRect(cx - 1.3f * d, cy - 3 * d, cx + 1.3f * d, cy + 3 * d, p)
-                c.drawCircle(cx, cy + 5.5f * d, 1.4f * d, p)
-            }
-            else -> {
-                p.color = fgColor
-                c.drawOval(RectF(cx - 11 * d, cy + 2 * d, cx + 11 * d, cy + 9 * d), p)
-                p.style = Paint.Style.STROKE
-                p.strokeWidth = 2.2f * d
-                val zigzag = Path().apply {
-                    moveTo(cx - 6 * d, cy - 7 * d)
-                    lineTo(cx - 1 * d, cy - 2 * d)
-                    lineTo(cx + 3 * d, cy - 6 * d)
-                    lineTo(cx + 7 * d, cy)
-                }
-                c.drawPath(zigzag, p)
-            }
-        }
-        return BitmapDrawable(resources, bmp)
-    }
-
-    private fun showCategoryDialog(point: GeoPoint) {
-        val dialog = AlertDialog.Builder(this).create()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-
-        val bgDialog = if (isNightMapActive) Color.parseColor("#0F172A") else Ui.WHITE
-        val bgCard = if (isNightMapActive) Color.parseColor("#1E293B") else Ui.CHIP
-        val borderCard = if (isNightMapActive) Color.parseColor("#334155") else Ui.LINE
-        val textPrimary = if (isNightMapActive) Color.parseColor("#F8FAFC") else Ui.INK
-        val textSecondary = if (isNightMapActive) Color.parseColor("#94A3B8") else Ui.SLATE
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(20), Ui.dp(20), Ui.dp(20), Ui.dp(16))
-            background = Ui.round(bgDialog, 24, borderCard, if (isNightMapActive) 1 else 0)
-        }
-
-        val titleTv = TextView(this).apply {
-            text = "Laporkan Kondisi Jalan"
-            textSize = 17f
-            Ui.bold(this)
-            setTextColor(textPrimary)
-        }
-        val subTv = TextView(this).apply {
-            text = "Pilih kategori kondisi di titik ini agar pengguna lain waspada."
-            textSize = 12f
-            Ui.reg(this)
-            setTextColor(textSecondary)
-            val lp = LinearLayout.LayoutParams(MATCH, WRAP)
-            lp.topMargin = Ui.dp(4)
-            lp.bottomMargin = Ui.dp(14)
-            layoutParams = lp
-        }
-        container.addView(titleTv)
-        container.addView(subTv)
-
-        val shortLabels = arrayOf(
-            "Jalan Gelap\n(Tanpa Lampu)",
-            "Sepi / Minim\nKeramaian",
-            "Rawan\nKriminal",
-            "Jalan Rusak /\nBerlubang"
-        )
-
-        for (rowIdx in 0..1) {
-            val row = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                val rLp = LinearLayout.LayoutParams(MATCH, WRAP)
-                if (rowIdx == 0) rLp.bottomMargin = Ui.dp(10)
-                layoutParams = rLp
-            }
-
-            for (colIdx in 0..1) {
-                val itemIdx = rowIdx * 2 + colIdx
-                val card = LinearLayout(this).apply {
-                    orientation = LinearLayout.VERTICAL
-                    gravity = Gravity.CENTER
-                    setPadding(Ui.dp(10), Ui.dp(14), Ui.dp(10), Ui.dp(14))
-                    background = Ui.ripple(Ui.round(bgCard, 16, borderCard, 1))
-                    val cLp = LinearLayout.LayoutParams(0, WRAP, 1f)
-                    if (colIdx == 0) cLp.marginEnd = Ui.dp(10)
-                    layoutParams = cLp
-                    setOnClickListener {
-                        val report = Report(point.latitude, point.longitude, categories[itemIdx], System.currentTimeMillis())
-                        reports.add(report)
-                        addMarker(report)
-                        saveReports()
-                        dialog.dismiss()
-                        Toast.makeText(this@MainActivity, "Laporan '${categories[itemIdx]}' tersimpan", Toast.LENGTH_SHORT).show()
-                    }
-                }
-
-                val iv = ImageView(this).apply {
-                    setImageDrawable(createCategoryCardIcon(itemIdx))
-                    layoutParams = LinearLayout.LayoutParams(Ui.dp(44), Ui.dp(44))
-                }
-                val lbl = TextView(this).apply {
-                    text = shortLabels[itemIdx]
-                    textSize = 12f
-                    Ui.semi(this)
-                    setTextColor(textPrimary)
-                    gravity = Gravity.CENTER
-                    val tLp = LinearLayout.LayoutParams(MATCH, WRAP)
-                    tLp.topMargin = Ui.dp(8)
-                    layoutParams = tLp
-                }
-                card.addView(iv)
-                card.addView(lbl)
-                row.addView(card)
-            }
-            container.addView(row)
-        }
-
-        val btnCancel = TextView(this).apply {
-            text = "Batal"
-            textSize = 13f
-            Ui.semi(this)
-            setTextColor(textSecondary)
-            gravity = Gravity.CENTER
-            setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10))
-            background = Ui.ripple(Ui.round(Color.TRANSPARENT, 12))
-            val bLp = LinearLayout.LayoutParams(MATCH, WRAP)
-            bLp.topMargin = Ui.dp(12)
-            layoutParams = bLp
-            setOnClickListener { dialog.dismiss() }
-        }
-        container.addView(btnCancel)
-
-        dialog.setView(container)
-        dialog.show()
-    }
-
-    private fun showLegendDialog() {
-        val dialog = AlertDialog.Builder(this).create()
-        dialog.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-
-        val bgDialog = if (isNightMapActive) Color.parseColor("#0F172A") else Ui.WHITE
-        val textPrimary = if (isNightMapActive) Color.parseColor("#F8FAFC") else Ui.INK
-        val textSecondary = if (isNightMapActive) Color.parseColor("#94A3B8") else Ui.SLATE
-
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(Ui.dp(20), Ui.dp(20), Ui.dp(20), Ui.dp(16))
-            background = Ui.round(bgDialog, 24)
-        }
-        val title = TextView(this).apply {
-            text = "Legenda Simbol Peta SafeWay"
-            textSize = 16f; Ui.bold(this); setTextColor(textPrimary)
-        }
-        val body = TextView(this).apply {
-            text = "• Pin Merah: Titik Keberangkatan Awal\n" +
-                    "• Pin Hijau: Tujuan Pulang\n" +
-                    "• Pos Biru / Toko / RS: Titik Aman 24 Jam (+5 skor)\n" +
-                    "• Bulan Sabit: Jalan Gelap (-10 skor)\n" +
-                    "• Tanda Seru Ungu: Area Sepi (-8 skor)\n" +
-                    "• Segitiga Merah: Rawan Kriminal (-15 skor)\n" +
-                    "• Petir Kuning: Jalan Rusak (-3 skor)"
-            textSize = 12.5f; Ui.reg(this); setTextColor(textSecondary)
-            setLineSpacing(Ui.dp(4).toFloat(), 1f)
-            val lp = LinearLayout.LayoutParams(MATCH, WRAP)
-            lp.topMargin = Ui.dp(10)
-            layoutParams = lp
-        }
-        val closeBtn = TextView(this).apply {
-            text = "Mengerti"
-            textSize = 13f; Ui.bold(this); setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            setPadding(Ui.dp(14), Ui.dp(10), Ui.dp(14), Ui.dp(10))
-            background = Ui.ripple(Ui.round(FOREST_GREEN, 12))
-            val lp = LinearLayout.LayoutParams(MATCH, WRAP)
-            lp.topMargin = Ui.dp(14)
-            layoutParams = lp
-            setOnClickListener { dialog.dismiss() }
-        }
-        container.addView(title); container.addView(body); container.addView(closeBtn)
-        dialog.setView(container)
-        dialog.show()
-    }
-
-    // =========================================================================
-    // CUSTOM ILLUSTRATED MAP ICONS (DENGAN SKALA OTOMATIS MENGIKUTI ZOOM)
-    // =========================================================================
-
-    private fun createIllustratedOriginIcon(label: String, scale: Float = 0.85f, showLabel: Boolean = true): BitmapDrawable {
-        val d = resources.displayMetrics.density * scale
-        val w = ((if (showLabel) 105 else 46) * d).toInt().coerceAtLeast(16)
-        val h = ((if (showLabel) 82 else 48) * d).toInt().coerceAtLeast(16)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cx = w / 2f
-        val baseY = 42 * d
-
-        p.color = Color.parseColor("#33EF4444")
-        c.drawOval(RectF(cx - 18 * d, baseY - 6 * d, cx + 18 * d, baseY + 6 * d), p)
-        p.style = Paint.Style.STROKE
-        p.strokeWidth = 1.8f * d
-        p.color = Color.parseColor("#EF4444")
-        c.drawOval(RectF(cx - 15 * d, baseY - 4.5f * d, cx + 15 * d, baseY + 4.5f * d), p)
-        p.style = Paint.Style.FILL
-
-        val pinPath = Path().apply {
-            moveTo(cx, baseY)
-            cubicTo(cx - 15 * d, baseY - 15 * d, cx - 15 * d, baseY - 34 * d, cx, baseY - 34 * d)
-            cubicTo(cx + 15 * d, baseY - 34 * d, cx + 15 * d, baseY - 15 * d, cx, baseY)
-            close()
-        }
-        p.color = Color.parseColor("#EF4444")
-        c.drawPath(pinPath, p)
-        p.color = Color.WHITE
-        c.drawCircle(cx, baseY - 21 * d, 5 * d, p)
-
-        if (showLabel) {
-            drawPillLabel(c, cx, baseY + 10 * d, label, Color.WHITE, Color.parseColor("#0F172A"), d)
-        }
-        return BitmapDrawable(resources, bmp)
-    }
-
-    private fun createIllustratedDestIcon(label: String, scale: Float = 0.85f, showLabel: Boolean = true): BitmapDrawable {
-        val d = resources.displayMetrics.density * scale
-        val w = ((if (showLabel) 115 else 44) * d).toInt().coerceAtLeast(16)
-        val h = ((if (showLabel) 80 else 46) * d).toInt().coerceAtLeast(16)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cx = w / 2f
-        val baseY = 40 * d
-
-        val pinPath = Path().apply {
-            moveTo(cx, baseY)
-            cubicTo(cx - 14 * d, baseY - 14 * d, cx - 14 * d, baseY - 32 * d, cx, baseY - 32 * d)
-            cubicTo(cx + 14 * d, baseY - 32 * d, cx + 14 * d, baseY - 14 * d, cx, baseY)
-            close()
-        }
-        p.color = FOREST_GREEN
-        c.drawPath(pinPath, p)
-        p.color = Color.WHITE
-        c.drawCircle(cx, baseY - 20 * d, 4.8f * d, p)
-
-        if (showLabel) {
-            val shortLabel = if (label.length > 14) label.take(13) + "…" else label
-            drawPillLabel(c, cx, baseY + 10 * d, shortLabel, FOREST_GREEN, Color.WHITE, d)
-        }
-        return BitmapDrawable(resources, bmp)
-    }
-
-    private fun createIllustratedSafeHavenIcon(haven: SafeHaven, scale: Float = 0.85f, showLabel: Boolean = true): BitmapDrawable {
-        val d = resources.displayMetrics.density * scale
-        val w = ((if (showLabel) 114 else 42) * d).toInt().coerceAtLeast(16)
-        val h = ((if (showLabel) 72 else 42) * d).toInt().coerceAtLeast(16)
-        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cx = w / 2f
-        val topY = 6 * d
-
-        when {
-            haven.type.contains("Pos", ignoreCase = true) -> {
-                p.color = Color.parseColor("#1E3A8A")
-                val roof = Path().apply {
-                    moveTo(cx, topY)
-                    lineTo(cx - 17 * d, topY + 11 * d)
-                    lineTo(cx + 17 * d, topY + 11 * d)
-                    close()
-                }
-                c.drawPath(roof, p)
-                p.color = Color.WHITE
-                c.drawRect(cx - 13 * d, topY + 11 * d, cx + 13 * d, topY + 28 * d, p)
-                p.color = Color.parseColor("#1E3A8A")
-                c.drawRect(cx - 13 * d, topY + 11 * d, cx - 9.5f * d, topY + 28 * d, p)
-                c.drawRect(cx + 9.5f * d, topY + 11 * d, cx + 13 * d, topY + 28 * d, p)
-                c.drawRect(cx - 4 * d, topY + 16 * d, cx + 4 * d, topY + 28 * d, p)
-                c.drawRect(cx - 15 * d, topY + 28 * d, cx + 15 * d, topY + 31 * d, p)
-            }
-            haven.type.contains("Minimarket", ignoreCase = true) -> {
-                p.color = Color.WHITE
-                c.drawRoundRect(RectF(cx - 15 * d, topY + 10 * d, cx + 15 * d, topY + 30 * d), 3 * d, 3 * d, p)
-                val stripeColors = listOf(
-                    Color.parseColor("#DC2626"),
-                    Color.parseColor("#2563EB"),
-                    Color.parseColor("#FACC15"),
-                    Color.parseColor("#DC2626"),
-                    Color.parseColor("#2563EB")
+            val now = System.currentTimeMillis()
+            reports.addAll(
+                listOf(
+                    Report("r1", "Gelap", "PJU Mati Tikungan Keputih", "Lampu jalan padam sekitar 80 meter di dekat gang kos.", -7.2888, 112.8015, now - 3600_000L * 2),
+                    Report("r2", "Sepi", "Jalur Belakang Teknik Sipil", "Minim aktivitas kendaraan setelah pukul 21.30 WIB.", -7.2775, 112.7932, now - 3600_000L * 5),
+                    Report("r3", "Jalan Rusak", "Lubang Jalan Gebang Lor", "Aspal berlubang cukup dalam di sisi kiri jalan.", -7.2842, 112.7918, now - 3600_000L * 14),
+                    Report("r4", "Rawan", "Area Parkir Minim Penerangan", "Disarankan lewat jalur utama Mulyosari saat larut.", -7.2721, 112.7955, now - 3600_000L * 26)
                 )
-                val stripeW = (30 * d) / stripeColors.size
-                stripeColors.forEachIndexed { idx, col ->
-                    p.color = col
-                    val left = cx - 15 * d + idx * stripeW
-                    c.drawRect(left, topY + 3 * d, left + stripeW, topY + 12 * d, p)
-                }
-                p.color = Color.parseColor("#93C5FD")
-                c.drawRect(cx - 10 * d, topY + 15 * d, cx - 2 * d, topY + 25 * d, p)
-                p.color = Color.parseColor("#1E293B")
-                c.drawRect(cx + 2.5f * d, topY + 15 * d, cx + 10 * d, topY + 30 * d, p)
-            }
-            else -> {
-                p.color = Color.WHITE
-                c.drawRoundRect(RectF(cx - 14 * d, topY + 3 * d, cx + 14 * d, topY + 30 * d), 4 * d, 4 * d, p)
-                p.color = Color.parseColor("#EF4444")
-                c.drawRect(cx - 2.5f * d, topY + 8 * d, cx + 2.5f * d, topY + 20 * d, p)
-                c.drawRect(cx - 6 * d, topY + 11.5f * d, cx + 6 * d, topY + 16.5f * d, p)
-            }
-        }
-
-        if (showLabel) {
-            val shortName = when {
-                haven.name.contains("Satpam", true) -> "Pos Satpam ITS"
-                haven.name.contains("Indomaret", true) -> "Indomaret 24J"
-                haven.name.contains("Alfamart", true) -> "Alfamart 24J"
-                else -> "RS Unair"
-            }
-            drawPillLabel(c, cx, topY + 39 * d, shortName, Color.WHITE, Color.parseColor("#0F172A"), d)
-        }
-        return BitmapDrawable(resources, bmp)
-    }
-
-    private fun createIllustratedHazardIcon(cat: String, scale: Float = 0.85f): BitmapDrawable {
-        val d = resources.displayMetrics.density * scale
-        val size = (32 * d).toInt().coerceAtLeast(14)
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(bmp)
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        val cx = size / 2f
-        val cy = size / 2f
-
-        val bg = when (cat) {
-            categories[0] -> Color.parseColor("#334155")
-            categories[1] -> Color.parseColor("#7C3AED")
-            categories[2] -> Color.parseColor("#DC2626")
-            else -> Color.parseColor("#D97706")
-        }
-
-        p.color = Color.WHITE
-        c.drawCircle(cx, cy, 14 * d, p)
-        p.color = bg
-        c.drawCircle(cx, cy, 11.2f * d, p)
-
-        p.color = Color.WHITE
-        p.textAlign = Paint.Align.CENTER
-        p.textSize = 11 * d
-        p.isFakeBoldText = true
-        val symbol = when (cat) {
-            categories[0] -> "☾"
-            categories[1] -> "!"
-            categories[2] -> "⚠"
-            else -> "⚡"
-        }
-        c.drawText(symbol, cx, cy + 3.8f * d, p)
-        return BitmapDrawable(resources, bmp)
-    }
-
-    private fun drawPillLabel(c: Canvas, cx: Float, topY: Float, text: String, bgColor: Int, textColor: Int, d: Float) {
-        val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.textSize = 9.0f * d
-        p.isFakeBoldText = true
-        p.textAlign = Paint.Align.CENTER
-
-        val textW = p.measureText(text)
-        val padX = 7 * d
-        val boxH = 16.5f * d
-        val rect = RectF(cx - textW / 2f - padX, topY, cx + textW / 2f + padX, topY + boxH)
-
-        p.color = Color.parseColor("#260F172A")
-        c.drawRoundRect(RectF(rect.left, rect.top + 1.5f * d, rect.right, rect.bottom + 1.5f * d), 8.5f * d, 8.5f * d, p)
-
-        p.color = bgColor
-        c.drawRoundRect(rect, 8.5f * d, 8.5f * d, p)
-
-        p.color = textColor
-        c.drawText(text, cx, rect.centerY() + 3.0f * d, p)
-    }
-
-    private fun placeDefaultOriginPin(point: GeoPoint, label: String) {
-        currentOriginPoint = point
-        currentOriginLabel = label
-        val z = map.zoomLevelDouble
-        val scale = getMarkerScaleForZoom(z)
-        val showLabels = z >= 15.3
-
-        originMarker?.let { map.overlays.remove(it) }
-        val om = Marker(map)
-        om.position = point
-        om.icon = createIllustratedOriginIcon(label, scale, showLabels)
-        om.setAnchor(Marker.ANCHOR_CENTER, if (showLabels) 0.56f else 0.88f)
-        om.title = "Titik Awal: $label"
-        map.overlays.add(om)
-        originMarker = om
-        map.invalidate()
-    }
-
-    private fun renderSafeHavenMarkers() {
-        safeHavenMarkers.forEach { map.overlays.remove(it.second) }
-        safeHavenMarkers.clear()
-        val z = map.zoomLevelDouble
-        val scale = getMarkerScaleForZoom(z)
-        val showLabels = z >= 15.3
-
-        for (sh in safeHavens) {
-            val m = Marker(map)
-            m.position = GeoPoint(sh.lat, sh.lon)
-            m.icon = createIllustratedSafeHavenIcon(sh, scale, showLabels)
-            m.setAnchor(Marker.ANCHOR_CENTER, if (showLabels) 0.55f else 0.85f)
-            m.title = "${sh.name} (${sh.type})"
-            map.overlays.add(m)
-            safeHavenMarkers.add(sh to m)
-        }
-    }
-
-    private fun geocodeSync(query: String): GeoPoint? {
-        val trimmed = query.trim()
-        if (trimmed.contains(",")) {
-            val parts = trimmed.split(",")
-            if (parts.size == 2) {
-                val lat = parts[0].trim().toDoubleOrNull()
-                val lon = parts[1].trim().toDoubleOrNull()
-                if (lat != null && lon != null) return GeoPoint(lat, lon)
-            }
-        }
-        val searchQuery = if (trimmed.contains("surabaya", ignoreCase = true)) trimmed else "$trimmed, Surabaya"
-        val encoded = URLEncoder.encode(searchQuery, "UTF-8")
-        val url = URL("$NOMINATIM_BASE?q=$encoded&format=json&limit=1")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.setRequestProperty("User-Agent", Configuration.getInstance().userAgentValue)
-        conn.connectTimeout = 12000
-        conn.readTimeout = 12000
-        val response = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-
-        val arr = JSONArray(response)
-        if (arr.length() == 0) return null
-        val item = arr.getJSONObject(0)
-        return GeoPoint(item.getDouble("lat"), item.getDouble("lon"))
-    }
-
-    private fun executeTextRouting() {
-        val originText = etOrigin.text.toString().trim()
-        val destText = etDestination.text.toString().trim()
-        if (destText.isEmpty()) {
-            Toast.makeText(this, "Masukkan tujuan pulang terlebih dahulu", Toast.LENGTH_SHORT).show()
-            return
-        }
-
-        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
-        imm?.hideSoftInputFromWindow(etDestination.windowToken, 0)
-
-        currentDestLabel = destText
-        isNavigating = false
-        activeTripPanel.visibility = View.GONE
-        setHeading("Mencari rute aman...", null)
-        tvSubtitle.text = "Mencari koordinat..."
-        enableBtn(btnSearchGo, false)
-
-        Thread {
-            try {
-                val customOrigin: GeoPoint? = if (originText.isNotEmpty()) {
-                    geocodeSync(originText) ?: throw Exception("Lokasi asal tidak ditemukan")
-                } else null
-                val destPoint = geocodeSync(destText) ?: throw Exception("Lokasi tujuan tidak ditemukan")
-
-                runOnUiThread {
-                    enableBtn(btnSearchGo, true)
-                    setDestination(destPoint, customOrigin, if (originText.isNotEmpty()) originText else "Tower 2 ITS")
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    enableBtn(btnSearchGo, true)
-                    setHeading(e.message ?: "Lokasi tidak ditemukan", "Coba kata kunci lebih spesifik di Surabaya.")
-                    tvSubtitle.text = "Ketuk peta atau pilih tujuan"
-                }
-            }
-        }.start()
-    }
-
-    private fun enableBtn(v: View, on: Boolean) {
-        v.isEnabled = on
-        v.alpha = if (on) 1f else 0.4f
-    }
-
-    private fun setHeading(title: String, hint: String?) {
-        tvRoute.text = title
-        if (hint == null) tvHint.visibility = View.GONE
-        else {
-            tvHint.text = hint
-            tvHint.visibility = View.VISIBLE
-        }
-    }
-
-    private fun setupLocation() {
-        val overlay = object : MyLocationNewOverlay(GpsMyLocationProvider(this), map) {
-            override fun onLocationChanged(location: android.location.Location?, source: org.osmdroid.views.overlay.mylocation.IMyLocationProvider?) {
-                super.onLocationChanged(location, source)
-                location?.let { runOnUiThread { checkProximityToHazards(GeoPoint(it.latitude, it.longitude)) } }
-            }
-        }
-        val dot = Ui.locationBitmap(34)
-        overlay.setPersonIcon(dot)
-        overlay.setPersonAnchor(0.5f, 0.5f)
-        overlay.setDirectionArrow(dot, dot)
-        overlay.setDirectionAnchor(0.5f, 0.5f)
-        overlay.enableMyLocation()
-        overlay.runOnFirstFix {
-            runOnUiThread {
-                overlay.myLocation?.let {
-                    if (it.latitude < -6.0 && it.latitude > -8.5) {
-                        placeDefaultOriginPin(GeoPoint(it.latitude, it.longitude), "Lokasiku")
-                        map.controller.setZoom(17.0)
-                        map.controller.animateTo(it)
-                    }
-                }
-            }
-        }
-        map.overlays.add(overlay)
-        myLocationOverlay = overlay
-    }
-
-    private fun seedInitialReportsIfEmpty() {
-        if (reports.isNotEmpty() || prefs.getBoolean("seeded_its", false)) return
-        val now = System.currentTimeMillis()
-        reports.addAll(
-            listOf(
-                Report(-7.2845, 112.7965, categories[0], now),
-                Report(-7.2912, 112.8015, categories[1], now),
-                Report(-7.2740, 112.7910, categories[0], now),
-                Report(-7.2880, 112.7850, categories[2], now),
-                Report(-7.2768, 112.8020, categories[3], now),
-                Report(-7.2695, 112.7945, categories[1], now),
-                Report(-7.2825, 112.7890, categories[0], now),
-                Report(-7.2940, 112.7955, categories[2], now)
             )
-        )
-        prefs.edit().putBoolean("seeded_its", true).apply()
-        saveReports()
-    }
-
-    private fun addMarker(report: Report) {
-        val scale = getMarkerScaleForZoom(map.zoomLevelDouble)
-        val marker = Marker(map)
-        marker.position = GeoPoint(report.lat, report.lon)
-        marker.icon = createIllustratedHazardIcon(report.category, scale)
-        marker.setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-        marker.title = report.category
-        marker.setOnMarkerClickListener { _, _ ->
-            val fmt = SimpleDateFormat("dd MMM yyyy HH:mm", Locale("id", "ID"))
-            AlertDialog.Builder(this)
-                .setTitle(report.category)
-                .setMessage("Dilaporkan: ${fmt.format(Date(report.time))}")
-                .setPositiveButton("Hapus") { _, _ -> removeReport(report) }
-                .setNegativeButton("Tutup", null)
-                .show()
-            true
+            saveReports()
         }
-        map.overlays.add(marker)
-        markers[report] = marker
-        map.invalidate()
-    }
 
-    private fun removeReport(report: Report) {
-        markers.remove(report)?.let { map.overlays.remove(it) }
-        reports.remove(report)
-        saveReports()
-        map.invalidate()
+        // Load Trip History
+        val tripJson = prefs.getString("trips_json", null)
+        tripHistory.clear()
+        if (tripJson != null) {
+            val arr = JSONArray(tripJson)
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                tripHistory.add(
+                    TripRecord(
+                        o.getString("id"),
+                        o.getString("destination"),
+                        o.getString("mode"),
+                        o.getDouble("distanceKm"),
+                        o.getInt("durationMin"),
+                        o.getInt("safetyScore"),
+                        o.getLong("timestamp")
+                    )
+                )
+            }
+        } else {
+            val now = System.currentTimeMillis()
+            val dayMs = 86_400_000L
+            tripHistory.addAll(
+                listOf(
+                    TripRecord("t1", "Keputih (Jalur Aman)", "Motor", 2.4, 7, 92, now - 3600_000L * 3),
+                    TripRecord("t2", "Gebang Putih", "Jalan Kaki", 1.5, 18, 88, now - dayMs * 2),
+                    TripRecord("t3", "Mulyosari Raya", "Motor", 3.1, 9, 90, now - dayMs * 5),
+                    TripRecord("t4", "Galaxy Mall", "Sepeda", 3.8, 15, 85, now - dayMs * 16)
+                )
+            )
+            saveTrips()
+        }
+
+        if (chatMessages.isEmpty()) {
+            chatMessages.add(
+                ChatMessage(
+                    "Halo Tiara! Aku SafeWay AI. Tanya kondisi rute malam di sekitar ITS atau kirim foto jalan untuk dicek keamanannya.",
+                    isUser = false,
+                    time = formatTime(System.currentTimeMillis())
+                )
+            )
+        }
     }
 
     private fun saveReports() {
         val arr = JSONArray()
         reports.forEach {
-            arr.put(JSONObject().put("lat", it.lat).put("lon", it.lon).put("cat", it.category).put("time", it.time))
+            arr.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("category", it.category)
+                    .put("title", it.title)
+                    .put("description", it.description)
+                    .put("lat", it.lat)
+                    .put("lon", it.lon)
+                    .put("timestamp", it.timestamp)
+            )
         }
-        prefs.edit().putString("reports", arr.toString()).apply()
+        prefs.edit().putString("reports_json", arr.toString()).apply()
     }
 
-    private fun loadReports() {
-        val json = prefs.getString("reports", "[]") ?: "[]"
-        val arr = JSONArray(json)
-        for (i in 0 until arr.length()) {
-            val o = arr.getJSONObject(i)
-            reports.add(Report(o.getDouble("lat"), o.getDouble("lon"), o.getString("cat"), o.getLong("time")))
+    private fun saveTrips() {
+        val arr = JSONArray()
+        tripHistory.forEach {
+            arr.put(
+                JSONObject()
+                    .put("id", it.id)
+                    .put("destination", it.destination)
+                    .put("mode", it.mode)
+                    .put("distanceKm", it.distanceKm)
+                    .put("durationMin", it.durationMin)
+                    .put("safetyScore", it.safetyScore)
+                    .put("timestamp", it.timestamp)
+            )
+        }
+        prefs.edit().putString("trips_json", arr.toString()).apply()
+    }
+
+    private fun computeIsDark(): Boolean {
+        return when (themeMode) {
+            "dark" -> true
+            "light" -> false
+            else -> currentLux < 35f
         }
     }
 
-    private fun setDestination(dest: GeoPoint, customOrigin: GeoPoint?, originLabel: String = "Tower 2 ITS") {
-        currentDestPoint = dest
-        val loc = myLocationOverlay?.myLocation
-        val originPoint = customOrigin
-            ?: if (loc != null && loc.latitude < -6.0 && loc.latitude > -8.5) {
-                GeoPoint(loc.latitude, loc.longitude)
-            } else {
-                GeoPoint(-7.2797, 112.7975)
+    private fun setupSensors() {
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        lightSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_LIGHT)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        lightSensor?.let {
+            sensorManager?.registerListener(this, it, SensorManager.SENSOR_DELAY_UI)
+        }
+        miniMapView?.onResume()
+        mainMapView?.onResume()
+    }
+
+    override fun onPause() {
+        super.onPause()
+        sensorManager?.unregisterListener(this)
+        miniMapView?.onPause()
+        mainMapView?.onPause()
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event?.sensor?.type == Sensor.TYPE_LIGHT) {
+            currentLux = event.values[0]
+            val newDark = computeIsDark()
+            if (newDark != isDark) {
+                isDark = newDark
+                rebuildShell()
             }
-
-        placeDefaultOriginPin(originPoint, if (customOrigin != null) originLabel else "Titik Awal")
-
-        val z = map.zoomLevelDouble
-        val scale = getMarkerScaleForZoom(z)
-        val showLabels = z >= 15.3
-
-        destMarker?.let { map.overlays.remove(it) }
-        val m = Marker(map)
-        m.position = dest
-        m.icon = createIllustratedDestIcon(currentDestLabel, scale, showLabels)
-        m.setAnchor(Marker.ANCHOR_CENTER, if (showLabels) 0.56f else 0.88f)
-        m.title = currentDestLabel
-        map.overlays.add(m)
-        destMarker = m
-
-        clearRoutes()
-        setHeading("Mencari rute...", null)
-        tvSubtitle.text = "Menghitung skor & rute alternatif..."
-        map.invalidate()
-
-        fetchRoutes(originPoint, dest)
-    }
-
-    private fun queryOsrmRoute(waypoints: List<GeoPoint>): List<RawRoute> {
-        val routingBase = "https://router.project-osrm.org/route/v1/$selectedTravelMode/"
-        val coordStr = waypoints.joinToString(";") { "${it.longitude},${it.latitude}" }
-        val url = URL("$routingBase$coordStr?overview=full&geometries=geojson&alternatives=true")
-        val conn = url.openConnection() as HttpURLConnection
-        conn.setRequestProperty("User-Agent", Configuration.getInstance().userAgentValue)
-        conn.connectTimeout = 12000
-        conn.readTimeout = 12000
-        val text = conn.inputStream.bufferedReader().use { it.readText() }
-        conn.disconnect()
-
-        val root = JSONObject(text)
-        if (root.getString("code") != "Ok") return emptyList()
-
-        val routesJson = root.getJSONArray("routes")
-        val list = mutableListOf<RawRoute>()
-        for (i in 0 until routesJson.length()) {
-            val r = routesJson.getJSONObject(i)
-            val coords = r.getJSONObject("geometry").getJSONArray("coordinates")
-            val pts = mutableListOf<GeoPoint>()
-            for (j in 0 until coords.length()) {
-                val c = coords.getJSONArray(j)
-                pts.add(GeoPoint(c.getDouble(1), c.getDouble(0)))
-            }
-            val dist = r.getDouble("distance")
-            val realisticDur = calculateRealisticDurationSeconds(dist, selectedTravelMode)
-            list.add(RawRoute(pts, dist, realisticDur))
         }
-        return list
     }
 
-    private fun fetchRoutes(from: GeoPoint, to: GeoPoint) {
-        Thread {
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun requestNeededPermissions() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACCESS_FINE_LOCATION)
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.CAMERA)
+        }
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        }
+    }
+
+    private fun openCameraSafely(target: String) {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             try {
-                val raws = queryOsrmRoute(listOf(from, to)).toMutableList()
-                if (raws.isEmpty()) throw Exception("Rute tidak ditemukan")
+                if (target == "ai") cameraForAiLauncher.launch(null) else cameraForReportLauncher.launch(null)
+            } catch (_: Exception) {
+                Toast.makeText(this, "Kamera tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            pendingCameraAction = target
+            permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+        }
+    }
 
-                // Jika OSRM hanya memberi 1 rute, otomatis buat Rute Alternatif melewati Safe Haven terdekat
-                if (raws.size == 1) {
-                    val midLat = (from.latitude + to.latitude) / 2.0
-                    val midLon = (from.longitude + to.longitude) / 2.0
-                    val midPt = GeoPoint(midLat, midLon)
-                    val nearestHaven = safeHavens.minByOrNull {
-                        midPt.distanceToAsDouble(GeoPoint(it.lat, it.lon))
+    private fun refreshWeather() {
+        WeatherClient.fetchSurabayaWeather { info ->
+            latestWeather = info
+            if (activeTab == 0) {
+                renderActivePage()
+            }
+        }
+    }
+
+    // ==================== SHELL & BOTTOM NAVIGATION ====================
+
+    private fun rebuildShell() {
+        isDark = computeIsDark()
+        val theme = Ui.palette(isDark)
+        rootContainer.removeAllViews()
+        rootContainer.background = android.graphics.drawable.GradientDrawable(
+            android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+            if (isDark) intArrayOf(Color.parseColor("#1F4535"), theme.bg, Color.parseColor("#3A3420"))
+            else intArrayOf(Color.parseColor("#BFE3C8"), theme.bg, Color.parseColor("#F6E7C1"))
+        )
+        rootContainer.viewTreeObserver.addOnGlobalLayoutListener { Fx.fonts(rootContainer) }
+
+        val windowInsetsController = WindowCompat.getInsetsController(window, window.decorView)
+        windowInsetsController.isAppearanceLightStatusBars = !isDark
+        windowInsetsController.isAppearanceLightNavigationBars = !isDark
+
+        val mainColumn = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        pageContainer = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                0,
+                1f
+            )
+        }
+
+        bottomNavContainer = buildBottomNav(theme)
+
+        mainColumn.addView(pageContainer)
+        mainColumn.addView(bottomNavContainer)
+        rootContainer.addView(mainColumn)
+
+        renderActivePage()
+        Fx.enter(pageContainer)
+    }
+
+    private fun profile() = getSharedPreferences("safeway_profile", MODE_PRIVATE)
+    private fun userName() = profile().getString("name", null) ?: "Tiara Putri Prasetya"
+
+    private fun editProfile() {
+        val theme = Ui.palette(isDark)
+        val d = { v: Float -> Ui.dp(this, v) }
+        val dialog = android.app.Dialog(this)
+        var male = profile().getBoolean("male", false)
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.pill(theme.surface, 28f, theme.stroke, 1f, this@MainActivity)
+            setPadding(d(20f), d(20f), d(20f), d(20f))
+        }
+        fun label(t: String) = TextView(this).apply {
+            text = t
+            textSize = 16f
+            gravity = Gravity.CENTER
+            setTextColor(theme.textPrimary)
+        }
+        sheet.addView(label("Edit profil"))
+        val row = LinearLayout(this).apply { gravity = Gravity.CENTER }
+        val choices = listOf(false, true).map { isMale ->
+            View(this).apply {
+                background = AvatarDrawable(isMale)
+                contentDescription = if (isMale) "Avatar cowok" else "Avatar cewek"
+            }.also { row.addView(it, LinearLayout.LayoutParams(d(84f), d(84f)).apply { setMargins(d(12f), d(16f), d(12f), d(16f)) }) }
+        }
+        fun mark() = choices.forEachIndexed { i, v -> v.alpha = if ((i == 1) == male) 1f else .35f }
+        choices.forEachIndexed { i, v -> v.setOnClickListener { male = i == 1; mark(); Fx.bounce(v) } }
+        mark()
+        sheet.addView(row)
+        val input = android.widget.EditText(this).apply {
+            setText(userName())
+            setSingleLine()
+            setTextColor(theme.textPrimary)
+            background = Ui.pill(theme.surfaceAlt, 16f, ctx = this@MainActivity)
+            setPadding(d(14f), d(12f), d(14f), d(12f))
+        }
+        sheet.addView(input)
+        sheet.addView(label("Simpan profil").apply {
+            setTextColor(Color.WHITE)
+            background = Ui.pill(theme.primary, 24f, ctx = this@MainActivity)
+            setOnClickListener {
+                val name = input.text.toString().trim().ifEmpty { userName() }
+                profile().edit().putString("name", name).putBoolean("male", male).apply()
+                dialog.dismiss()
+                rebuildShell()
+            }
+        }, LinearLayout.LayoutParams(-1, d(48f)).apply { topMargin = d(14f) })
+        Fx.fonts(sheet)
+        dialog.setContentView(sheet)
+        dialog.window?.setBackgroundDrawableResource(android.R.color.transparent)
+        dialog.show()
+        dialog.window?.setLayout((resources.displayMetrics.widthPixels * .9f).toInt(), -2)
+    }
+
+    private fun buildBottomNav(theme: AppTheme): LinearLayout {
+        val d = { v: Float -> Ui.dp(this, v) }
+        val bar = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.pill(theme.surface, 34f, theme.stroke, 1f, this@MainActivity)
+            elevation = d(10f).toFloat()
+            setPadding(d(8f), d(8f), d(8f), d(8f))
+            layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
+                setMargins(d(14f), d(6f), d(14f), bottomInsetPx + d(8f))
+            }
+        }
+        listOf("Beranda" to "home", "Peta" to "map", "Tanya" to "ask", "Laporan" to "alert", "Profil" to "user")
+            .forEachIndexed { index, (label, icon) ->
+                val on = activeTab == index
+                val mid = index == 2
+                val item = LinearLayout(this).apply {
+                    gravity = Gravity.CENTER
+                    contentDescription = label
+                    if (on || mid) background = Ui.pill(if (mid) theme.primaryDark else theme.primary, 26f, ctx = this@MainActivity)
+                    addView(Ui.circleIconBadge(this@MainActivity, icon, if (mid) 30 else 22, Color.TRANSPARENT, if (on || mid) Color.WHITE else theme.textMuted, 1f))
+                    if (on && !mid) addView(TextView(this@MainActivity).apply {
+                        text = label
+                        textSize = 12f
+                        maxLines = 1
+                        setTextColor(Color.WHITE)
+                        setPadding(d(6f), 0, 0, 0)
+                    })
+                    setOnClickListener {
+                        if (activeTab != index) {
+                            activeTab = index
+                            rebuildShell()
+                        }
                     }
-                    if (nearestHaven != null) {
-                        val viaPt = GeoPoint(nearestHaven.lat, nearestHaven.lon)
-                        val altRoutes = queryOsrmRoute(listOf(from, viaPt, to))
-                        if (altRoutes.isNotEmpty()) {
-                            val alt = altRoutes.first()
-                            if (Math.abs(alt.distanceM - raws[0].distanceM) > 120.0) {
-                                raws.add(alt.copy(tag = "Via Pos Aman"))
+                }
+                bar.addView(item, LinearLayout.LayoutParams(0, d(44f), if (on && !mid) 2f else 1f))
+            }
+        return bar
+    }
+
+    private fun renderActivePage() {
+        pageContainer.removeAllViews()
+        val theme = Ui.palette(isDark)
+        when (activeTab) {
+            0 -> pageContainer.addView(buildHomePage(theme))
+            1 -> pageContainer.addView(buildMapPage(theme))
+            2 -> pageContainer.addView(buildAiPage(theme))
+            3 -> pageContainer.addView(buildFeedPage(theme))
+            4 -> pageContainer.addView(buildProfilePage(theme))
+        }
+    }
+
+    // ==================== TAB 0: BERANDA (HOME) ====================
+
+    private fun buildHomePage(theme: AppTheme): View {
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+        }
+
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val topPad = (topInsetPx.takeIf { it > 0 } ?: Ui.dp(this@MainActivity, 28f)) + Ui.dp(this@MainActivity, 12f)
+            setPadding(
+                Ui.dp(this@MainActivity, 18f),
+                topPad,
+                Ui.dp(this@MainActivity, 18f),
+                Ui.dp(this@MainActivity, 24f)
+            )
+        }
+
+        // 1. Header Sapaan + Avatar Profil
+        val headerRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val shieldIcon = Ui.circleIconBadge(this, "back", 42, theme.surface, theme.primary).apply {
+            contentDescription = "Kembali ke halaman awal"
+            setOnClickListener {
+                startActivity(android.content.Intent(this@MainActivity, WelcomeActivity::class.java))
+                finish()
+            }
+        }
+        val greetCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = Ui.dp(this@MainActivity, 12f)
+            }
+        }
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        val greetWord = when (hour) {
+            in 4..10 -> "Selamat pagi"
+            in 11..14 -> "Selamat siang"
+            in 15..17 -> "Selamat sore"
+            else -> "Selamat malam"
+        }
+        greetCol.addView(TextView(this).apply {
+            text = "$greetWord, ${userName().substringBefore(' ')}"
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+        })
+        greetCol.addView(TextView(this).apply {
+            text = "Surabaya • Kampus ITS"
+            textSize = 12.5f
+            setTextColor(theme.textSecondary)
+        })
+
+        val luxChip = TextView(this).apply {
+            text = "${currentLux.toInt()} lx"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.primary)
+            background = Ui.pill(theme.primarySoft, 20f, ctx = this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 5f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 5f))
+        }
+
+        val avatarBtn = TextView(this).apply {
+            text = ""
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = AvatarDrawable(profile().getBoolean("male", false))
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 38f), Ui.dp(this@MainActivity, 38f)).apply {
+                marginStart = Ui.dp(this@MainActivity, 8f)
+            }
+            setOnClickListener {
+                activeTab = 4
+                rebuildShell()
+            }
+        }
+
+        headerRow.addView(shieldIcon)
+        headerRow.addView(greetCol)
+        headerRow.addView(luxChip)
+        headerRow.addView(avatarBtn)
+        content.addView(headerRow)
+
+        // 2. Hero Card + Search Pill
+        val heroWrapper = FrameLayout(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(this@MainActivity, 16f)
+            }
+        }
+
+        val heroBanner = Ui.HeroBannerView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(this@MainActivity, 178f)
+            )
+        }
+        heroWrapper.addView(heroBanner)
+
+        val heroTextOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(Ui.dp(this@MainActivity, 18f), Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 18f), Ui.dp(this@MainActivity, 28f))
+        }
+        heroTextOverlay.addView(TextView(this).apply {
+            text = "SMART CAMPUS SAFETY"
+            textSize = 10.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#95D5B2"))
+            letterSpacing = 0.08f
+        })
+        heroTextOverlay.addView(TextView(this).apply {
+            text = "Pulang kampus lebih\ntenang & terpantau"
+            textSize = 19f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, Ui.dp(this@MainActivity, 4f), 0, Ui.dp(this@MainActivity, 4f))
+        })
+        heroTextOverlay.addView(TextView(this).apply {
+            text = "${safeHavens.size} Pos Aman 24 Jam • ${reports.size} Titik Terpantau"
+            textSize = 12f
+            setTextColor(Color.parseColor("#D8F3DC"))
+        })
+        heroWrapper.addView(heroTextOverlay)
+
+        val searchPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.pill(theme.surface, 26f, theme.stroke, 1f, this@MainActivity)
+            elevation = Ui.dp(this@MainActivity, 6f).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 10f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(this@MainActivity, 152f)
+                marginStart = Ui.dp(this@MainActivity, 14f)
+                marginEnd = Ui.dp(this@MainActivity, 14f)
+            }
+            setOnClickListener {
+                activeTab = 1
+                rebuildShell()
+            }
+        }
+        searchPill.addView(Ui.circleIconBadge(this, "locate", 30, theme.primarySoft, theme.primary))
+        searchPill.addView(TextView(this).apply {
+            text = "Mau pulang ke mana hari ini?"
+            textSize = 13.5f
+            setTextColor(theme.textSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = Ui.dp(this@MainActivity, 10f)
+            }
+        })
+        searchPill.addView(TextView(this).apply {
+            text = "Cari Rute"
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = Ui.pill(theme.primary, 16f, ctx = this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 5f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 5f))
+        })
+        heroWrapper.addView(searchPill)
+        content.addView(heroWrapper)
+
+        // 3. Kartu Perkiraan Cuaca Surabaya (Info FYI)
+        val weatherCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.pill(theme.surface, 20f, theme.stroke, 1f, this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 14f))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(this@MainActivity, 16f)
+            }
+        }
+
+        val w = latestWeather
+        weatherCard.addView(WeatherSky(this, w?.isRainy == true), LinearLayout.LayoutParams(-1, Ui.dp(this, 96f)))
+        val tips = listOf(
+            w?.advice ?: "Mengambil data cuaca Surabaya",
+            if (w?.isRainy == true) "Motor: pakai jas hujan, hindari genangan." else "Motor: nyalakan lampu dan pakai helm.",
+            if (w?.isRainy == true) "Jalan kaki: bawa payung, pilih trotoar terang." else "Jalan kaki: lewat jalur yang ramai."
+        )
+        var tip = 0
+        val tipText = TextView(this).apply {
+            text = tips[0]
+            textSize = 12f
+            setTextColor(theme.textSecondary)
+        }
+        weatherCard.addView(TextView(this).apply {
+            text = if (w != null) "${w.tempCelsius}°C  ${w.condition}" else "Memuat cuaca..."
+            textSize = 18f
+            setTextColor(theme.textPrimary)
+            setPadding(0, Ui.dp(this@MainActivity, 10f), 0, 0)
+        })
+        weatherCard.addView(tipText)
+        weatherCard.setOnClickListener {
+            tip = (tip + 1) % tips.size
+            tipText.text = tips[tip]
+            Fx.bounce(it)
+        }
+        weatherCard.setOnLongClickListener { refreshWeather(); true }
+
+        val wMetricsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(this@MainActivity, 10f)
+            }
+        }
+        val metrics = listOf(
+            "Hujan: ${w?.precipitationMm ?: 0.0} mm",
+            "Angin: ${w?.windKmh ?: 11} km/j",
+            "Lembap: ${w?.humidityPercent ?: 76}%"
+        )
+        metrics.forEachIndexed { idx, label ->
+            wMetricsRow.addView(TextView(this).apply {
+                text = label
+                textSize = 11f
+                setTextColor(theme.textSecondary)
+                gravity = Gravity.CENTER
+                background = Ui.pill(theme.surfaceAlt, 12f, ctx = this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 6f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = Ui.dp(this@MainActivity, 6f)
+                }
+            })
+        }
+        weatherCard.addView(wMetricsRow)
+        content.addView(weatherCard)
+
+        // 4. Tujuan Pulang Cepat
+        content.addView(TextView(this).apply {
+            text = "Tujuan Pulang Cepat"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+            setPadding(0, Ui.dp(this@MainActivity, 18f), 0, Ui.dp(this@MainActivity, 10f))
+        })
+
+        val quickGrid = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = Ui.pill(theme.surface, 20f, theme.stroke, 1f, this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 14f))
+        }
+
+        quickDestinations.forEach { (name, iconType, point) ->
+            val col = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                setOnClickListener {
+                    selectedDestination = point
+                    selectedDestinationName = name
+                    computeRoutesTo(point, name)
+                    activeTab = 1
+                    rebuildShell()
+                }
+            }
+            val circle = Ui.circleIconBadge(this, iconType, 54, theme.primarySoft, theme.primary, 0.48f)
+            val label = TextView(this).apply {
+                text = name
+                textSize = 12f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(theme.textPrimary)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, Ui.dp(this@MainActivity, 6f), 0, 0)
+            }
+            col.addView(circle)
+            col.addView(label)
+            quickGrid.addView(col)
+        }
+        content.addView(quickGrid)
+
+        // 5. Pantauan Peta Sekitar ITS
+        content.addView(TextView(this).apply {
+            text = "Pantauan Peta Sekitar ITS"
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+            setPadding(0, Ui.dp(this@MainActivity, 18f), 0, Ui.dp(this@MainActivity, 10f))
+        })
+
+        val miniMapCard = FrameLayout(this).apply {
+            background = Ui.pill(theme.surface, 20f, theme.stroke, 1f, this@MainActivity)
+            clipToOutline = true
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Ui.dp(this@MainActivity, 175f)
+            )
+        }
+
+        val mMap = MapView(this).apply {
+            setTileSource(createCleanTileSource(isDark))
+            setMultiTouchControls(false)
+            controller.setZoom(15.2)
+            controller.setCenter(currentLocation)
+            setOnTouchListener { _, event ->
+                if (event.action == MotionEvent.ACTION_UP) {
+                    activeTab = 1
+                    rebuildShell()
+                }
+                true
+            }
+        }
+        populateMarkersOn(mMap)
+        miniMapView = mMap
+        miniMapCard.addView(mMap)
+
+        val openMapPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            background = Ui.pill(theme.primaryDark, 22f, ctx = this@MainActivity)
+            elevation = Ui.dp(this@MainActivity, 6f).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 9f), Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 9f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            ).apply {
+                bottomMargin = Ui.dp(this@MainActivity, 12f)
+            }
+            setOnClickListener {
+                activeTab = 1
+                rebuildShell()
+            }
+        }
+        openMapPill.addView(TextView(this).apply {
+            text = "Buka Peta Penuh ↗"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        })
+        miniMapCard.addView(openMapPill)
+        content.addView(miniMapCard)
+
+        scroll.addView(content)
+        return scroll
+    }
+
+    // ==================== TAB 1: PETA ====================
+
+    private fun buildMapPage(theme: AppTheme): View {
+        val root = FrameLayout(this)
+
+        val map = MapView(this).apply {
+            setTileSource(createCleanTileSource(isDark))
+            setMultiTouchControls(true)
+            controller.setZoom(15.5)
+            controller.setCenter(selectedDestination ?: currentLocation)
+        }
+
+        val myLoc = MyLocationNewOverlay(GpsMyLocationProvider(this), map).apply {
+            enableMyLocation()
+            runOnFirstFix {
+                val loc: Location? = lastFix
+                if (loc != null) {
+                    currentLocation = GeoPoint(loc.latitude, loc.longitude)
+                    checkHazardProximity(currentLocation)
+                }
+            }
+        }
+        locationOverlay = myLoc
+        map.overlays.add(myLoc)
+
+        val tapOverlay = MapEventsOverlay(object : MapEventsReceiver {
+            override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                if (p != null) {
+                    selectedDestination = p
+                    selectedDestinationName = "Titik Terpilih (${String.format(Locale.US, "%.4f", p.latitude)})"
+                    computeRoutesTo(p, selectedDestinationName)
+                    renderActivePage()
+                }
+                return true
+            }
+
+            override fun longPressHelper(p: GeoPoint?): Boolean {
+                if (p != null) {
+                    showCategoryDialog(p, hasPhoto = false)
+                }
+                return true
+            }
+        })
+        map.overlays.add(tapOverlay)
+
+        populateMarkersOn(map)
+        drawActiveRoutesOn(map)
+        mainMapView = map
+        root.addView(map)
+
+        // Top Floating Controls + Dual Input Route Card
+        val topOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val topPad = (topInsetPx.takeIf { it > 0 } ?: Ui.dp(this@MainActivity, 28f)) + Ui.dp(this@MainActivity, 8f)
+            setPadding(Ui.dp(this@MainActivity, 14f), topPad, Ui.dp(this@MainActivity, 14f), 0)
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        }
+
+        val actionBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val centerBtn = Ui.circleIconBadge(this, "locate", 40, theme.surface, theme.primary).apply {
+            elevation = Ui.dp(this@MainActivity, 4f).toFloat()
+            setOnClickListener {
+                map.controller.animateTo(currentLocation)
+                map.controller.setZoom(16.0)
+            }
+        }
+        actionBar.addView(centerBtn)
+
+        val modeContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            background = Ui.pill(theme.surface, 20f, theme.stroke, 1f, this@MainActivity)
+            elevation = Ui.dp(this@MainActivity, 4f).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 4f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = Ui.dp(this@MainActivity, 8f)
+                marginEnd = Ui.dp(this@MainActivity, 8f)
+            }
+        }
+        listOf("Motor", "Jalan Kaki", "Sepeda").forEach { m ->
+            val active = travelMode == m
+            val tint = if (active) Color.WHITE else theme.textSecondary
+            val icon = when (m) { "Motor" -> "motor"; "Sepeda" -> "bike"; else -> "walk" }
+            modeContainer.addView(LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = if (active) Ui.pill(theme.primary, 16f, ctx = this@MainActivity) else null
+                setPadding(0, Ui.dp(this@MainActivity, 4f), 0, Ui.dp(this@MainActivity, 4f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                contentDescription = m
+                addView(Ui.circleIconBadge(this@MainActivity, icon, 24, Color.TRANSPARENT, tint, 1f))
+                addView(TextView(this@MainActivity).apply {
+                    text = m
+                    textSize = 10f
+                    maxLines = 1
+                    gravity = Gravity.CENTER
+                    setTextColor(tint)
+                })
+                setOnClickListener {
+                    travelMode = m
+                    selectedDestination?.let { computeRoutesTo(it, selectedDestinationName) }
+                    renderActivePage()
+                }
+            })
+        }
+        actionBar.addView(modeContainer)
+
+        val sosBtn = TextView(this).apply {
+            text = "SOS"
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = Ui.pill(theme.danger, 20f, ctx = this@MainActivity)
+            elevation = Ui.dp(this@MainActivity, 4f).toFloat()
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 46f), Ui.dp(this@MainActivity, 40f))
+            setOnClickListener { triggerSos() }
+        }
+        actionBar.addView(sosBtn)
+        topOverlay.addView(actionBar)
+
+        val dualCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.pill(theme.surface, 18f, theme.stroke, 1f, this@MainActivity)
+            elevation = Ui.dp(this@MainActivity, 5f).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 10f))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(this@MainActivity, 8f)
+            }
+        }
+
+
+
+        val destRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        destRow.addView(TextView(this).apply {
+            text = if (selectedDestinationName.isNotEmpty()) "◉  Ke: $selectedDestinationName" else "◉  Pilih tujuan cepat atau ketuk peta..."
+            textSize = 12.5f
+            setTextColor(if (selectedDestinationName.isNotEmpty()) theme.textPrimary else theme.textMuted)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setOnClickListener { showDestinationPickerDialog() }
+        })
+        if (selectedDestination != null) {
+            destRow.addView(TextView(this).apply {
+                text = "Reset"
+                textSize = 11f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(theme.danger)
+                setPadding(Ui.dp(this@MainActivity, 8f), Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 4f))
+                setOnClickListener {
+                    selectedDestination = null
+                    selectedDestinationName = ""
+                    routeOptions = emptyList()
+                    isNavigating = false
+                    renderActivePage()
+                }
+            })
+        }
+        dualCard.addView(destRow)
+
+        val chipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(this@MainActivity, 8f)
+            }
+        }
+        val chipRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        quickDestinations.forEach { (name, _, pt) ->
+            val isSel = selectedDestinationName == name
+            chipRow.addView(TextView(this).apply {
+                text = name
+                textSize = 11.5f
+                setTypeface(null, if (isSel) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (isSel) Color.WHITE else theme.primary)
+                background = Ui.pill(if (isSel) theme.primary else theme.primarySoft, 14f, ctx = this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 5f), Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = Ui.dp(this@MainActivity, 6f)
+                }
+                setOnClickListener {
+                    selectedDestination = pt
+                    selectedDestinationName = name
+                    computeRoutesTo(pt, name)
+                    renderActivePage()
+                }
+            })
+        }
+        chipScroll.addView(chipRow)
+        dualCard.addView(chipScroll)
+        topOverlay.addView(dualCard)
+        root.addView(topOverlay)
+
+        // Bottom Sheet Card
+        val bottomSheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.topRounded(theme.surface, 24f, this@MainActivity)
+            elevation = Ui.dp(this@MainActivity, 14f).toFloat()
+            setPadding(Ui.dp(this@MainActivity, 18f), Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 18f), Ui.dp(this@MainActivity, 16f))
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+
+        bottomSheet.addView(View(this).apply {
+            background = Ui.pill(theme.stroke, 4f, ctx = this@MainActivity)
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 40f), Ui.dp(this@MainActivity, 4f)).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                bottomMargin = Ui.dp(this@MainActivity, 10f)
+            }
+        })
+
+        if (routeOptions.isEmpty()) {
+            bottomSheet.addView(TextView(this).apply {
+                text = "Mau pulang lewat mana?"
+                textSize = 16.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(theme.textPrimary)
+            })
+            bottomSheet.addView(TextView(this).apply {
+                text = "Pilih tujuan di atas atau ketuk peta untuk melihat skor keamanan rute."
+                textSize = 12.5f
+                setTextColor(theme.textSecondary)
+                setPadding(0, Ui.dp(this@MainActivity, 3f), 0, Ui.dp(this@MainActivity, 12f))
+            })
+
+            val reportBtn = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER
+                background = Ui.pill(theme.primary, 16f, ctx = this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 11f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 11f))
+                setOnClickListener { showReportChoiceDialog() }
+            }
+            reportBtn.addView(Ui.circleIconBadge(this, "camera", 26, theme.primaryDark, Color.WHITE))
+            reportBtn.addView(TextView(this).apply {
+                text = "Foto & Lapor Titik Jalan"
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                setPadding(Ui.dp(this@MainActivity, 8f), 0, 0, 0)
+            })
+            bottomSheet.addView(reportBtn)
+        } else {
+            val cardsRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            routeOptions.forEachIndexed { idx, opt ->
+                val isSel = selectedRouteIndex == idx
+                val card = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    background = Ui.pill(
+                        if (isSel) theme.primarySoft else theme.surfaceAlt,
+                        16f,
+                        if (isSel) theme.primary else theme.stroke,
+                        if (isSel) 1.5f else 1f,
+                        this@MainActivity
+                    )
+                    setPadding(Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 10f))
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        if (idx > 0) marginStart = Ui.dp(this@MainActivity, 8f)
+                    }
+                    setOnClickListener {
+                        selectedRouteIndex = idx
+                        renderActivePage()
+                    }
+                }
+                val scoreColor = when {
+                    opt.safetyScore >= 85 -> theme.primary
+                    opt.safetyScore >= 70 -> theme.warning
+                    else -> theme.danger
+                }
+                card.addView(TextView(this).apply {
+                    text = opt.label
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(theme.textPrimary)
+                })
+                card.addView(TextView(this).apply {
+                    text = "Skor Aman: ${opt.safetyScore}/100"
+                    textSize = 12.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(scoreColor)
+                    setPadding(0, Ui.dp(this@MainActivity, 2f), 0, Ui.dp(this@MainActivity, 2f))
+                })
+                card.addView(TextView(this).apply {
+                    text = "${opt.baseMinutes} mnt • ${String.format(Locale.US, "%.1f", opt.distanceKm)} km"
+                    textSize = 11.5f
+                    setTextColor(theme.textSecondary)
+                })
+                card.addView(TextView(this).apply {
+                    text = opt.summary
+                    textSize = 10.5f
+                    setTextColor(theme.textMuted)
+                    maxLines = 2
+                    ellipsize = TextUtils.TruncateAt.END
+                })
+                cardsRow.addView(card)
+            }
+            bottomSheet.addView(cardsRow)
+
+            val btnRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = Ui.dp(this@MainActivity, 10f)
+                }
+            }
+
+            val chosen = routeOptions[selectedRouteIndex.coerceIn(0, routeOptions.lastIndex)]
+            val navBtn = TextView(this).apply {
+                text = if (!isNavigating) "Mulai Perjalanan Aman" else "Tiba di Tujuan / Selesai"
+                textSize = 13f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+                background = Ui.pill(if (!isNavigating) theme.primary else theme.primaryDark, 16f, ctx = this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 11f), Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 11f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.5f)
+                setOnClickListener {
+                    if (!isNavigating) {
+                        isNavigating = true
+                        Toast.makeText(this@MainActivity, "Navigasi aman aktif (${chosen.label})", Toast.LENGTH_SHORT).show()
+                        renderActivePage()
+                    } else {
+                        isNavigating = false
+                        tripHistory.add(
+                            0,
+                            TripRecord(
+                                id = UUID.randomUUID().toString(),
+                                destination = "$selectedDestinationName (${chosen.label})",
+                                mode = travelMode,
+                                distanceKm = chosen.distanceKm,
+                                durationMin = chosen.baseMinutes,
+                                safetyScore = chosen.safetyScore,
+                                timestamp = System.currentTimeMillis()
+                            )
+                        )
+                        saveTrips()
+                        Toast.makeText(this@MainActivity, "Perjalanan selesai & tersimpan di Riwayat!", Toast.LENGTH_LONG).show()
+                        renderActivePage()
+                    }
+                }
+            }
+
+            val smallReportBtn = TextView(this).apply {
+                text = "Foto & Lapor"
+                textSize = 12.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(theme.primary)
+                gravity = Gravity.CENTER
+                background = Ui.pill(theme.primarySoft, 16f, ctx = this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 11f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 11f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = Ui.dp(this@MainActivity, 8f)
+                }
+                setOnClickListener { showReportChoiceDialog() }
+            }
+
+            btnRow.addView(navBtn)
+            btnRow.addView(smallReportBtn)
+            bottomSheet.addView(btnRow)
+        }
+
+        root.addView(bottomSheet)
+        return root
+    }
+
+    // ==================== TAB 2: TANYA AI ====================
+
+    private fun buildAiPage(theme: AppTheme): View {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val topPad = (topInsetPx.takeIf { it > 0 } ?: Ui.dp(this@MainActivity, 28f)) + Ui.dp(this@MainActivity, 10f)
+            setPadding(Ui.dp(this@MainActivity, 16f), topPad, Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 10f))
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 10f))
+        }
+        head.addView(Ui.circleIconBadge(this, "ai", 42, theme.primary, Color.WHITE))
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = Ui.dp(this@MainActivity, 10f)
+            }
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "SafeWay AI Assistant"
+            textSize = 17f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "Tanya keamanan rute atau cek foto kondisi jalan"
+            textSize = 12f
+            setTextColor(theme.textSecondary)
+        })
+        head.addView(titleCol)
+        col.addView(head)
+
+        val quickScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 8f))
+        }
+        val quickRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val prompts = listOf(
+            "Jalur Keputih malam ini aman?",
+            "Pos aman 24 jam dekat ITS?",
+            "Tips berkendara lewat jalan gelap"
+        )
+        prompts.forEach { q ->
+            quickRow.addView(TextView(this).apply {
+                text = q
+                textSize = 11.5f
+                setTextColor(theme.primary)
+                background = Ui.pill(theme.primarySoft, 16f, ctx = this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 6f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = Ui.dp(this@MainActivity, 6f)
+                }
+                setOnClickListener { sendAiQuestion(q, null) }
+            })
+        }
+        quickScroll.addView(quickRow)
+        col.addView(quickScroll)
+
+        val chatScroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+        }
+        val chatList = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, Ui.dp(this@MainActivity, 4f), 0, Ui.dp(this@MainActivity, 8f))
+        }
+
+        chatMessages.forEach { msg ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = if (msg.isUser) Gravity.END else Gravity.START
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    topMargin = Ui.dp(this@MainActivity, 6f)
+                }
+            }
+            val bubble = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = Ui.pill(
+                    if (msg.isUser) theme.primary else theme.surface,
+                    18f,
+                    if (msg.isUser) Color.TRANSPARENT else theme.stroke,
+                    if (msg.isUser) 0f else 1f,
+                    this@MainActivity
+                )
+                setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 10f))
+                layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 275f), ViewGroup.LayoutParams.WRAP_CONTENT)
+            }
+            bubble.addView(TextView(this).apply {
+                text = msg.text
+                textSize = 13f
+                setTextColor(if (msg.isUser) Color.WHITE else theme.textPrimary)
+            })
+            bubble.addView(TextView(this).apply {
+                text = msg.time
+                textSize = 10f
+                setTextColor(if (msg.isUser) Color.parseColor("#D8F3DC") else theme.textMuted)
+                gravity = Gravity.END
+                setPadding(0, Ui.dp(this@MainActivity, 3f), 0, 0)
+            })
+            row.addView(bubble)
+            chatList.addView(row)
+        }
+        chatScroll.addView(chatList)
+        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+        col.addView(chatScroll)
+
+        val inputBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.pill(theme.surface, 24f, theme.stroke, 1f, this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 8f), Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 8f), Ui.dp(this@MainActivity, 6f))
+        }
+
+        val camBtn = Ui.circleIconBadge(this, "camera", 38, theme.primarySoft, theme.primary).apply {
+            setOnClickListener { openCameraSafely("ai") }
+        }
+
+        val editText = EditText(this).apply {
+            hint = "Tanya keamanan rute..."
+            setHintTextColor(theme.textMuted)
+            setTextColor(theme.textPrimary)
+            textSize = 13.5f
+            background = null
+            setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 8f), Ui.dp(this@MainActivity, 6f))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val sendBtn = Ui.circleIconBadge(this, "send", 38, theme.primary, Color.WHITE).apply {
+            setOnClickListener {
+                val q = editText.text.toString().trim()
+                if (q.isNotEmpty()) {
+                    editText.setText("")
+                    sendAiQuestion(q, null)
+                }
+            }
+        }
+
+        inputBar.addView(camBtn)
+        inputBar.addView(editText)
+        inputBar.addView(sendBtn)
+        col.addView(inputBar)
+
+        return col
+    }
+
+    private fun sendAiQuestion(question: String, photo: Bitmap?) {
+        val nowStr = formatTime(System.currentTimeMillis())
+        chatMessages.add(ChatMessage(question, isUser = true, time = nowStr))
+        chatMessages.add(ChatMessage("Sedang menganalisis kondisi jalan...", isUser = false, time = nowStr))
+        if (activeTab == 2) renderActivePage()
+
+        val summary = "Total laporan sekitar ITS: ${reports.size} titik (${reports.joinToString { "${it.category}: ${it.title}" }}). " +
+                "Pos aman: ${safeHavens.joinToString { it.name }}."
+
+        GeminiClient.askSafetyAssistant(question, photo, summary) { reply ->
+            if (chatMessages.isNotEmpty() && chatMessages.last().text == "Sedang menganalisis kondisi jalan...") {
+                chatMessages.removeAt(chatMessages.lastIndex)
+            }
+            chatMessages.add(ChatMessage(reply, isUser = false, time = formatTime(System.currentTimeMillis())))
+            if (activeTab == 2) renderActivePage()
+        }
+    }
+
+    private fun handleCameraAiCheck(bitmap: Bitmap) {
+        activeTab = 2
+        rebuildShell()
+        sendAiQuestion("Tolong cek kondisi penerangan dan keselamatan jalan pada foto ini.", bitmap)
+    }
+
+    // ==================== TAB 3: LAPORAN (FEED SEKITAR) ====================
+
+    private fun buildFeedPage(theme: AppTheme): View {
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val topPad = (topInsetPx.takeIf { it > 0 } ?: Ui.dp(this@MainActivity, 28f)) + Ui.dp(this@MainActivity, 10f)
+            setPadding(Ui.dp(this@MainActivity, 16f), topPad, Ui.dp(this@MainActivity, 16f), 0)
+        }
+
+        val head = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        titleCol.addView(TextView(this).apply {
+            text = "Laporan Titik Sekitar"
+            textSize = 19f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+        })
+        titleCol.addView(TextView(this).apply {
+            text = "Pantauan komunitas mahasiswa sekitar ITS"
+            textSize = 12f
+            setTextColor(theme.textSecondary)
+        })
+
+        val addBtn = TextView(this).apply {
+            text = "+ Lapor"
+            textSize = 12.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = Ui.pill(theme.primary, 18f, ctx = this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 8f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 8f))
+            setOnClickListener { showReportChoiceDialog() }
+        }
+        head.addView(titleCol)
+        head.addView(addBtn)
+        root.addView(head)
+
+        val filterScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            setPadding(0, Ui.dp(this@MainActivity, 12f), 0, Ui.dp(this@MainActivity, 10f))
+        }
+        val filterRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        listOf("Semua", "Gelap", "Sepi", "Rawan", "Jalan Rusak").forEach { cat ->
+            val sel = reportFilter == cat
+            filterRow.addView(TextView(this).apply {
+                text = cat
+                textSize = 12f
+                setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (sel) Color.WHITE else theme.textSecondary)
+                background = Ui.pill(if (sel) theme.primary else theme.surface, 16f, theme.stroke, if (sel) 0f else 1f, this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 7f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 7f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginEnd = Ui.dp(this@MainActivity, 6f)
+                }
+                setOnClickListener {
+                    reportFilter = cat
+                    renderActivePage()
+                }
+            })
+        }
+        filterScroll.addView(filterRow)
+        root.addView(filterScroll)
+
+        val scroll = ScrollView(this).apply { isVerticalScrollBarEnabled = false }
+        val list = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 20f))
+        }
+
+        val filtered = reports
+            .filter { reportFilter == "Semua" || it.category.equals(reportFilter, ignoreCase = true) }
+            .sortedBy { distanceMeters(currentLocation, GeoPoint(it.lat, it.lon)) }
+
+        filtered.forEach { rep ->
+            val distM = distanceMeters(currentLocation, GeoPoint(rep.lat, rep.lon)).toInt()
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                background = Ui.pill(theme.surface, 18f, theme.stroke, 1f, this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 12f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 12f))
+                layoutParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = Ui.dp(this@MainActivity, 10f)
+                }
+                setOnClickListener {
+                    selectedDestination = GeoPoint(rep.lat, rep.lon)
+                    selectedDestinationName = rep.title
+                    activeTab = 1
+                    rebuildShell()
+                }
+            }
+
+            val badgeColor = if (rep.category == "Rawan") theme.dangerSoft else theme.primarySoft
+            val iconTint = if (rep.category == "Rawan") theme.danger else theme.primary
+            card.addView(Ui.circleIconBadge(this, "alert", 44, badgeColor, iconTint))
+
+            val infoCol = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    marginStart = Ui.dp(this@MainActivity, 12f)
+                }
+            }
+            infoCol.addView(TextView(this).apply {
+                text = "${rep.category.uppercase()} • ${distM}m dari kamu"
+                textSize = 10.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(iconTint)
+            })
+            infoCol.addView(TextView(this).apply {
+                text = rep.title
+                textSize = 14f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(theme.textPrimary)
+            })
+            infoCol.addView(TextView(this).apply {
+                text = rep.description
+                textSize = 12f
+                setTextColor(theme.textSecondary)
+            })
+
+            card.addView(infoCol)
+            list.addView(card)
+        }
+
+        scroll.addView(list)
+        root.addView(scroll)
+        return root
+    }
+
+    // ==================== TAB 4: PROFIL & RIWAYAT ====================
+
+    private fun buildProfilePage(theme: AppTheme): View {
+        val scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val topPad = (topInsetPx.takeIf { it > 0 } ?: Ui.dp(this@MainActivity, 28f)) + Ui.dp(this@MainActivity, 12f)
+            setPadding(Ui.dp(this@MainActivity, 16f), topPad, Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 24f))
+        }
+
+        val profCard = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = Ui.pill(theme.surface, 20f, theme.stroke, 1f, this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 16f))
+        }
+        profCard.addView(TextView(this).apply {
+            text = ""
+            textSize = 18f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = AvatarDrawable(profile().getBoolean("male", false))
+            layoutParams = LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 54f), Ui.dp(this@MainActivity, 54f))
+        })
+        val pInfo = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = Ui.dp(this@MainActivity, 14f)
+            }
+        }
+        pInfo.addView(TextView(this).apply {
+            text = "${userName()}  ✎"
+            textSize = 16.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+        })
+        pInfo.addView(TextView(this).apply {
+            text = "S1 Teknologi Informasi • ITS Surabaya"
+            textSize = 12f
+            setTextColor(theme.textSecondary)
+        })
+        profCard.setOnClickListener { editProfile() }
+        profCard.addView(pInfo)
+        col.addView(profCard)
+
+        val settingsCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = Ui.pill(theme.surface, 20f, theme.stroke, 1f, this@MainActivity)
+            setPadding(Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 16f), Ui.dp(this@MainActivity, 14f))
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = Ui.dp(this@MainActivity, 12f)
+            }
+        }
+        settingsCard.addView(TextView(this).apply {
+            text = "Pengaturan Keselamatan & Tampilan"
+            textSize = 14f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 8f))
+        })
+
+        val sosRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, Ui.dp(this@MainActivity, 6f), 0, Ui.dp(this@MainActivity, 6f))
+            setOnClickListener { showSosEditDialog() }
+        }
+        sosRow.addView(TextView(this).apply {
+            text = "Nomor Kontak Darurat SOS"
+            textSize = 13f
+            setTextColor(theme.textSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        sosRow.addView(TextView(this).apply {
+            text = "$sosNumber  ✎"
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.danger)
+        })
+        settingsCard.addView(sosRow)
+
+        val themeRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, Ui.dp(this@MainActivity, 8f), 0, Ui.dp(this@MainActivity, 4f))
+        }
+        themeRow.addView(TextView(this).apply {
+            text = "Tema"
+            textSize = 13f
+            setTextColor(theme.textSecondary)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        })
+        listOf("auto" to "Otomatis", "light" to "Light", "dark" to "Dark").forEach { (key, label) ->
+            val sel = themeMode == key
+            themeRow.addView(TextView(this).apply {
+                text = label
+                textSize = 11.5f
+                setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (sel) Color.WHITE else theme.primary)
+                background = Ui.pill(if (sel) theme.primary else theme.primarySoft, 12f, ctx = this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 5f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 5f))
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                    marginStart = Ui.dp(this@MainActivity, 5f)
+                }
+                setOnClickListener {
+                    themeMode = key
+                    prefs.edit().putString("theme_mode", key).apply()
+                    rebuildShell()
+                }
+            })
+        }
+        settingsCard.addView(themeRow)
+        col.addView(settingsCard)
+
+        col.addView(TextView(this).apply {
+            text = "Riwayat Perjalanan Aman"
+            textSize = 15.5f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(theme.textPrimary)
+            setPadding(0, Ui.dp(this@MainActivity, 18f), 0, Ui.dp(this@MainActivity, 8f))
+        })
+
+        val periodRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, 0, 0, Ui.dp(this@MainActivity, 10f))
+        }
+        listOf("Hari Ini", "Minggu Ini", "Bulan Ini", "Semua").forEachIndexed { idx, period ->
+            val sel = historyFilter == period
+            periodRow.addView(TextView(this).apply {
+                text = period
+                textSize = 11.5f
+                gravity = Gravity.CENTER
+                setTypeface(null, if (sel) Typeface.BOLD else Typeface.NORMAL)
+                setTextColor(if (sel) Color.WHITE else theme.textSecondary)
+                background = Ui.pill(if (sel) theme.primary else theme.surface, 14f, theme.stroke, if (sel) 0f else 1f, this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 7f), Ui.dp(this@MainActivity, 6f), Ui.dp(this@MainActivity, 7f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = Ui.dp(this@MainActivity, 6f)
+                }
+                setOnClickListener {
+                    historyFilter = period
+                    renderActivePage()
+                }
+            })
+        }
+        col.addView(periodRow)
+
+        val now = System.currentTimeMillis()
+        val dayMs = 86_400_000L
+        val filteredTrips = tripHistory.filter {
+            when (historyFilter) {
+                "Hari Ini" -> now - it.timestamp <= dayMs
+                "Minggu Ini" -> now - it.timestamp <= dayMs * 7
+                "Bulan Ini" -> now - it.timestamp <= dayMs * 30
+                else -> true
+            }
+        }
+
+        val totalTrips = filteredTrips.size
+        val totalDist = filteredTrips.sumOf { it.distanceKm }
+        val avgScore = if (totalTrips > 0) filteredTrips.sumOf { it.safetyScore } / totalTrips else 0
+
+        val statsRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = Ui.dp(this@MainActivity, 10f)
+            }
+        }
+        listOf(
+            "$totalTrips" to "Perjalanan",
+            "${String.format(Locale.US, "%.1f", totalDist)} km" to "Total Jarak",
+            "$avgScore/100" to "Rata-rata Aman"
+        ).forEachIndexed { idx, (big, sub) ->
+            val box = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                background = Ui.pill(theme.surface, 16f, theme.stroke, 1f, this@MainActivity)
+                setPadding(Ui.dp(this@MainActivity, 8f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 8f), Ui.dp(this@MainActivity, 10f))
+                layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                    if (idx > 0) marginStart = Ui.dp(this@MainActivity, 6f)
+                }
+            }
+            box.addView(TextView(this).apply {
+                text = big
+                textSize = 15f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(theme.primary)
+            })
+            box.addView(TextView(this).apply {
+                text = sub
+                textSize = 11f
+                setTextColor(theme.textSecondary)
+            })
+            statsRow.addView(box)
+        }
+        col.addView(statsRow)
+
+        if (filteredTrips.isEmpty()) {
+            col.addView(TextView(this).apply {
+                text = "Belum ada riwayat perjalanan pada rentang $historyFilter."
+                textSize = 12.5f
+                setTextColor(theme.textMuted)
+                gravity = Gravity.CENTER
+                setPadding(0, Ui.dp(this@MainActivity, 16f), 0, Ui.dp(this@MainActivity, 16f))
+            })
+        } else {
+            val fmt = SimpleDateFormat("dd MMM, HH:mm", Locale.forLanguageTag("id-ID"))
+            filteredTrips.forEach { trip ->
+                val item = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    background = Ui.pill(theme.surface, 16f, theme.stroke, 1f, this@MainActivity)
+                    setPadding(Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 11f), Ui.dp(this@MainActivity, 14f), Ui.dp(this@MainActivity, 11f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        bottomMargin = Ui.dp(this@MainActivity, 8f)
+                    }
+                }
+                item.addView(Ui.circleIconBadge(this, "shield", 40, theme.primarySoft, theme.primary))
+                val tCol = LinearLayout(this).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+                        marginStart = Ui.dp(this@MainActivity, 10f)
+                    }
+                }
+                tCol.addView(TextView(this).apply {
+                    text = trip.destination
+                    textSize = 13.5f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(theme.textPrimary)
+                })
+                tCol.addView(TextView(this).apply {
+                    text = "${trip.mode} • ${String.format(Locale.US, "%.1f", trip.distanceKm)} km • ${fmt.format(Date(trip.timestamp))}"
+                    textSize = 11f
+                    setTextColor(theme.textSecondary)
+                })
+                val scorePill = TextView(this).apply {
+                    text = "${trip.safetyScore}"
+                    textSize = 12f
+                    setTypeface(null, Typeface.BOLD)
+                    setTextColor(theme.primary)
+                    background = Ui.pill(theme.primarySoft, 12f, ctx = this@MainActivity)
+                    setPadding(Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 4f), Ui.dp(this@MainActivity, 10f), Ui.dp(this@MainActivity, 4f))
+                }
+                item.addView(tCol)
+                item.addView(scorePill)
+                col.addView(item)
+            }
+        }
+
+        scroll.addView(col)
+        return scroll
+    }
+
+    // ==================== MAP TILES, ROUTING & DIALOGS ====================
+
+    private fun createCleanTileSource(dark: Boolean): XYTileSource {
+        val mapTilerKey = Secrets.MAPTILER_KEY
+        return if (mapTilerKey.isNotBlank() && !mapTilerKey.startsWith("ISI_")) {
+            val style = if (dark) "streets-v2-dark" else "streets-v2"
+            object : XYTileSource(
+                "MapTiler_$style", 1, 19, 256, ".png",
+                arrayOf("https://api.maptiler.com/maps/$style/256/")
+            ) {
+                override fun getTileURLString(pMapTileIndex: Long): String {
+                    val z = MapTileIndex.getZoom(pMapTileIndex)
+                    val x = MapTileIndex.getX(pMapTileIndex)
+                    val y = MapTileIndex.getY(pMapTileIndex)
+                    return "${baseUrl}$z/$x/$y.png?key=$mapTilerKey"
+                }
+            }
+        } else {
+            val style = if (dark) "dark_all" else "rastertiles/voyager"
+            XYTileSource(
+                "Carto_$style", 1, 19, 256, ".png",
+                arrayOf(
+                    "https://a.basemaps.cartocdn.com/$style/",
+                    "https://b.basemaps.cartocdn.com/$style/",
+                    "https://c.basemaps.cartocdn.com/$style/"
+                )
+            )
+        }
+    }
+
+    private fun populateMarkersOn(map: MapView) {
+        safeHavens.forEach { haven ->
+            val m = Marker(map).apply {
+                position = GeoPoint(haven.lat, haven.lon)
+                title = haven.name
+                snippet = haven.type
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            }
+            map.overlays.add(m)
+        }
+
+        reports.forEach { rep ->
+            val m = Marker(map).apply {
+                position = GeoPoint(rep.lat, rep.lon)
+                title = "[${rep.category}] ${rep.title}"
+                snippet = rep.description
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            }
+            map.overlays.add(m)
+        }
+
+        selectedDestination?.let { dest ->
+            val destMarker = Marker(map).apply {
+                position = dest
+                title = "Tujuan: $selectedDestinationName"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            }
+            map.overlays.add(destMarker)
+        }
+    }
+
+    private fun drawActiveRoutesOn(map: MapView) {
+        routeOptions.forEachIndexed { idx, opt ->
+            val line = Polyline().apply {
+                setPoints(opt.points)
+                outlinePaint.color = if (idx == selectedRouteIndex) Color.parseColor("#2D6A4F") else Color.parseColor("#95D5B2")
+                outlinePaint.strokeWidth = if (idx == selectedRouteIndex) 12f else 7f
+            }
+            map.overlays.add(line)
+        }
+    }
+
+    private fun computeRoutesTo(dest: GeoPoint, destName: String) {
+        val midDirect = GeoPoint(
+            (currentLocation.latitude + dest.latitude) / 2.0,
+            (currentLocation.longitude + dest.longitude) / 2.0
+        )
+        val nearestHaven = safeHavens.minByOrNull { distanceMeters(midDirect, GeoPoint(it.lat, it.lon)) }
+        val viaPoint = if (nearestHaven != null) GeoPoint(nearestHaven.lat, nearestHaven.lon) else midDirect
+
+        val distDirectKm = (distanceMeters(currentLocation, dest) / 1000.0).coerceAtLeast(0.6)
+        val distSafeKm = ((distanceMeters(currentLocation, viaPoint) + distanceMeters(viaPoint, dest)) / 1000.0).coerceAtLeast(distDirectKm + 0.3)
+
+        routeOptions = listOf(
+            buildScoredOption("Rute 1 • Tercepat", listOf(currentLocation, midDirect, dest), distDirectKm, isSafe = false),
+            buildScoredOption("Rute 2 • Via Pos Aman", listOf(currentLocation, viaPoint, dest), distSafeKm, isSafe = true)
+        )
+        selectedRouteIndex = 1
+
+        bgExecutor.execute {
+            try {
+                val osrmUrl =
+                    "https://router.project-osrm.org/route/v1/driving/" +
+                            "${currentLocation.longitude},${currentLocation.latitude};" +
+                            "${dest.longitude},${dest.latitude}?overview=full&geometries=geojson&alternatives=true"
+                val conn = (URL(osrmUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6000
+                    readTimeout = 6000
+                }
+                if (conn.responseCode in 200..299) {
+                    val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val routesArr = json.optJSONArray("routes")
+                    if (routesArr != null && routesArr.length() > 0) {
+                        val parsed = mutableListOf<RouteOption>()
+                        val r0 = routesArr.getJSONObject(0)
+                        val pts0 = parseGeoJsonCoords(r0.getJSONObject("geometry").getJSONArray("coordinates"))
+                        val km0 = r0.optDouble("distance", distDirectKm * 1000.0) / 1000.0
+                        parsed.add(buildScoredOption("Rute 1 • Tercepat", pts0, km0, isSafe = false))
+
+                        val pts1 = if (routesArr.length() > 1) {
+                            parseGeoJsonCoords(routesArr.getJSONObject(1).getJSONObject("geometry").getJSONArray("coordinates"))
+                        } else {
+                            listOf(currentLocation, viaPoint, dest)
+                        }
+                        val km1 = if (routesArr.length() > 1) {
+                            routesArr.getJSONObject(1).optDouble("distance", distSafeKm * 1000.0) / 1000.0
+                        } else distSafeKm
+                        parsed.add(buildScoredOption("Rute 2 • Via Pos Aman", pts1, km1, isSafe = true))
+
+                        uiHandler.post {
+                            if (selectedDestinationName == destName) {
+                                routeOptions = parsed
+                                if (activeTab == 1) renderActivePage()
                             }
                         }
                     }
                 }
-
-                runOnUiThread { showRoutes(raws) }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    setHeading("Rute belum bisa diambil", "Cek internet lalu ketuk tujuan lagi.")
-                    tvSubtitle.text = "Ketuk peta atau pilih tujuan"
-                }
-            }
-        }.start()
-    }
-
-    private fun showRoutes(raws: List<RawRoute>) {
-        clearRoutes()
-
-        val options = raws.map {
-            val s = computeScore(it.points)
-            val dur = calculateRealisticDurationSeconds(it.distanceM, selectedTravelMode)
-            RouteOption(it.points, it.distanceM, dur, s.score, s.nearby, s.safeHavensCount, s.counts, it.tag)
-        }
-        if (options.isEmpty()) {
-            setHeading("Rute tidak ditemukan", "Coba pilih tujuan lain.")
-            return
-        }
-
-        lastOptions = options
-        bestIndex = options.indices.maxByOrNull { options[it].score } ?: 0
-        selectedRoute = bestIndex
-        enableBtn(btnAi, true)
-
-        setHeading("Pilih rute ke $currentDestLabel", null)
-        tvSubtitle.text = "Rute paling aman: skor ${options[bestIndex].score}/100"
-        tvNote.text = "Skor dihitung dari sensor cahaya, titik rawan, & pos aman 24 jam."
-        tvNote.visibility = View.VISIBLE
-        btnStartTrip.visibility = View.VISIBLE
-
-        renderRoutes()
-
-        val pts = options[bestIndex].points
-        map.post {
-            try {
-                map.zoomToBoundingBox(BoundingBox.fromGeoPoints(pts), true, Ui.dp(115))
-                lastRenderedZoomBucket = -1
-                refreshAllMarkerScales(map.zoomLevelDouble)
-            } catch (e: Exception) { }
-        }
-    }
-
-    private fun renderRoutes() {
-        routesBox.removeAllViews()
-        lastOptions.forEachIndexed { i, o -> routesBox.addView(routeCard(i, o)) }
-        routesBox.visibility = View.VISIBLE
-        drawRoutes()
-    }
-
-    private fun selectRoute(i: Int) {
-        if (i == selectedRoute) return
-        selectedRoute = i
-        renderRoutes()
-    }
-
-    private fun routeCard(i: Int, o: RouteOption): View {
-        val selected = i == selectedRoute
-        val color = scoreColor(o.score)
-        val darkCardBg = Color.parseColor("#1E293B")
-        val darkSelectedBg = Color.parseColor("#143326")
-
-        val card = LinearLayout(this)
-        card.orientation = LinearLayout.HORIZONTAL
-        card.gravity = Gravity.CENTER_VERTICAL
-        card.setPadding(Ui.dp(12), Ui.dp(10), Ui.dp(12), Ui.dp(10))
-        card.background = Ui.ripple(
-            Ui.round(
-                if (isNightMapActive) (if (selected) darkSelectedBg else darkCardBg)
-                else (if (selected) MINT_SOFT else Ui.WHITE),
-                16,
-                if (selected) FOREST_GREEN else (if (isNightMapActive) Color.parseColor("#334155") else Ui.LINE),
-                if (selected) 2 else 1
-            )
-        )
-        val cardLp = LinearLayout.LayoutParams(MATCH, WRAP)
-        cardLp.bottomMargin = Ui.dp(8)
-        card.layoutParams = cardLp
-        card.setOnClickListener { selectRoute(i) }
-
-        val badge = TextView(this)
-        badge.text = o.score.toString()
-        badge.gravity = Gravity.CENTER
-        badge.textSize = 17f
-        badge.setTextColor(color)
-        Ui.bold(badge)
-        badge.background = Ui.round(ColorUtils.setAlphaComponent(color, 36), 14)
-        badge.layoutParams = LinearLayout.LayoutParams(Ui.dp(46), Ui.dp(46))
-        card.addView(badge)
-
-        val col = LinearLayout(this)
-        col.orientation = LinearLayout.VERTICAL
-        val colLp = LinearLayout.LayoutParams(0, WRAP, 1f)
-        colLp.marginStart = Ui.dp(12)
-        col.layoutParams = colLp
-
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-
-        val name = TextView(this)
-        name.text = if (o.customTag.isNotEmpty()) "Rute ${i + 1} · ${o.customTag}" else "Rute ${i + 1}"
-        name.textSize = 14f
-        name.setTextColor(if (isNightMapActive) Color.WHITE else Ui.INK)
-        Ui.semi(name)
-        row.addView(name)
-
-        if (i == bestIndex) {
-            val tag = TextView(this)
-            tag.text = "Direkomendasikan"
-            tag.textSize = 10f
-            tag.setTextColor(if (isNightMapActive) Color.parseColor("#86EFAC") else FOREST_GREEN)
-            Ui.semi(tag)
-            tag.setPadding(Ui.dp(8), Ui.dp(3), Ui.dp(8), Ui.dp(3))
-            tag.background = Ui.round(
-                if (isNightMapActive) Color.parseColor("#166534") else ColorUtils.setAlphaComponent(FOREST_GREEN, 30),
-                10
-            )
-            val tagLp = LinearLayout.LayoutParams(WRAP, WRAP)
-            tagLp.marginStart = Ui.dp(8)
-            tag.layoutParams = tagLp
-            row.addView(tag)
-        }
-
-        val km = String.format(Locale("id", "ID"), "%.1f", o.distanceM / 1000)
-        val mnt = (o.durationS / 60).toInt().coerceAtLeast(1)
-        val modeTag = when (selectedTravelMode) {
-            "foot" -> "Jalan"
-            "bike" -> "Sepeda"
-            else -> "Motor"
-        }
-        val meta = TextView(this)
-        meta.text = "$modeTag · $km km · $mnt mnt · ${o.nearby} rawan · ${o.safeHavensCount} aman"
-        meta.textSize = 11f
-        meta.setTextColor(if (isNightMapActive) Color.parseColor("#94A3B8") else Ui.SLATE)
-        Ui.reg(meta)
-        val metaLp = LinearLayout.LayoutParams(WRAP, WRAP)
-        metaLp.topMargin = Ui.dp(3)
-        meta.layoutParams = metaLp
-
-        col.addView(row)
-        col.addView(meta)
-        card.addView(col)
-        return card
-    }
-
-    private fun makeLine(points: List<GeoPoint>, color: Int, widthPx: Float): Polyline {
-        val line = Polyline(map)
-        line.setPoints(points)
-        line.outlinePaint.color = color
-        line.outlinePaint.strokeWidth = widthPx
-        line.outlinePaint.strokeCap = Paint.Cap.ROUND
-        line.outlinePaint.strokeJoin = Paint.Join.ROUND
-        line.setOnClickListener { _, _, _ -> false }
-        return line
-    }
-
-    private fun drawRoutes() {
-        routeOverlays.forEach { map.overlays.remove(it) }
-        routeOverlays.clear()
-
-        val order = listOf(selectedRoute) + lastOptions.indices.filter { it != selectedRoute }
-        order.forEach { idx ->
-            val o = lastOptions[idx]
-            val sel = idx == selectedRoute
-            val color = scoreColor(o.score)
-            val lineColor = if (sel) color else ColorUtils.setAlphaComponent(color, 140)
-            val casingColor = if (sel) Color.WHITE else ColorUtils.setAlphaComponent(Color.WHITE, 120)
-            val w = Ui.dp(if (sel) 7 else 5).toFloat()
-
-            val line = makeLine(o.points, lineColor, w)
-            val casing = makeLine(o.points, casingColor, w + Ui.dp(4))
-            map.overlays.add(1, line)
-            map.overlays.add(1, casing)
-            routeOverlays.add(line)
-            routeOverlays.add(casing)
-        }
-        map.invalidate()
-    }
-
-    private fun isNightOrDark(): Boolean {
-        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
-        val clockNight = hour >= 21 || hour < 5
-        val sensorDark = currentLux < 15f
-        return clockNight || sensorDark || isNightMapActive
-    }
-
-    private fun computeScore(points: List<GeoPoint>): ScoreResult {
-        var score = 100.0
-        var nearby = 0
-        var safeCount = 0
-        val counts = mutableMapOf<String, Int>()
-        val vulnerableMultiplier = if (selectedTravelMode == "foot" || selectedTravelMode == "bike") 1.25 else 1.0
-
-        for (r in reports) {
-            val d = distanceToRoute(GeoPoint(r.lat, r.lon), points)
-            if (d <= 80.0) {
-                nearby++
-                counts[r.category] = (counts[r.category] ?: 0) + 1
-                val basePenalty = when (r.category) {
-                    categories[2] -> 15.0
-                    categories[0] -> 10.0
-                    categories[1] -> 8.0
-                    else -> 3.0
-                }
-                score -= basePenalty * vulnerableMultiplier
+            } catch (_: Exception) {
+                // Gunakan rute fallback lokal jika offline
             }
         }
-        for (sh in safeHavens) {
-            val d = distanceToRoute(GeoPoint(sh.lat, sh.lon), points)
-            if (d <= 100.0) {
-                safeCount++
-                score += 5.0
-            }
+    }
+
+    private fun parseGeoJsonCoords(coords: JSONArray): List<GeoPoint> {
+        val list = mutableListOf<GeoPoint>()
+        for (i in 0 until coords.length()) {
+            val pair = coords.getJSONArray(i)
+            list.add(GeoPoint(pair.getDouble(1), pair.getDouble(0)))
         }
-        if (isNightOrDark()) score -= 8.0
-        return ScoreResult(score.coerceIn(0.0, 100.0).toInt(), nearby, safeCount, counts)
+        return list
     }
 
-    private fun distanceToRoute(p: GeoPoint, route: List<GeoPoint>): Double {
-        var min = Double.MAX_VALUE
-        for (i in 0 until route.size - 1) {
-            val d = distToSegment(p, route[i], route[i + 1])
-            if (d < min) min = d
-        }
-        return min
-    }
-
-    private fun distToSegment(p: GeoPoint, a: GeoPoint, b: GeoPoint): Double {
-        val mx = 111320.0 * Math.cos(Math.toRadians(p.latitude))
-        val my = 110540.0
-        val px = (p.longitude - a.longitude) * mx
-        val py = (p.latitude - a.latitude) * my
-        val bx = (b.longitude - a.longitude) * mx
-        val by = (b.latitude - a.latitude) * my
-        val len2 = bx * bx + by * by
-        val t = if (len2 == 0.0) 0.0 else ((px * bx + py * by) / len2).coerceIn(0.0, 1.0)
-        val dx = px - t * bx
-        val dy = py - t * by
-        return Math.sqrt(dx * dx + dy * dy)
-    }
-
-    private fun scoreColor(score: Int): Int = when {
-        score >= 75 -> Ui.SAFE
-        score >= 50 -> Ui.WARN
-        else -> Ui.DANGER
-    }
-
-    private fun clearRoutes() {
-        routeOverlays.forEach { map.overlays.remove(it) }
-        routeOverlays.clear()
-        routesBox.removeAllViews()
-        routesBox.visibility = View.GONE
-        btnStartTrip.visibility = View.GONE
-        activeTripPanel.visibility = View.GONE
-        tvNote.visibility = View.GONE
-        lastOptions = emptyList()
-        aiToken++
-        if (!photoBusy) aiLoading.visibility = View.GONE
-        aiCard.visibility = View.GONE
-        enableBtn(btnAi, false)
-    }
-
-    private fun buildPrompt(): String {
-        val sb = StringBuilder()
-        val modeLabel = when (selectedTravelMode) {
-            "foot" -> "berjalan kaki"
-            "bike" -> "bersepeda"
-            else -> "mengendarai motor"
-        }
-        sb.append("Kamu adalah asisten keselamatan perjalanan untuk mahasiswa di Surabaya yang sedang $modeLabel. ")
-        sb.append("Berikut data pilihan rute pulang menuju $currentDestLabel. Skor 0-100 (makin tinggi makin aman) ")
-        sb.append("adalah estimasi dari laporan pengguna aplikasi dan titik aman (pos satpam/minimarket 24 jam).\n")
-        sb.append("Kondisi cahaya saat ini: ${if (isNightOrDark()) "gelap / malam hari (${currentLux.toInt()} lx)" else "terang / sore hari"}.\n\n")
-        lastOptions.forEachIndexed { i, o ->
-            val km = String.format(Locale("id", "ID"), "%.1f", o.distanceM / 1000)
-            val mnt = (o.durationS / 60).toInt().coerceAtLeast(1)
-            val detail = if (o.counts.isEmpty()) "tidak ada laporan rawan di dekat rute"
-            else o.counts.entries.joinToString(", ") { "${it.key}: ${it.value}" }
-            sb.append("Rute ${i + 1}: skor ${o.score}, $km km, $mnt menit, ${o.safeHavensCount} titik aman, laporan rawan -> $detail\n")
-        }
-        sb.append("\nTugasmu, dalam bahasa Indonesia dan maksimal 4 kalimat: ")
-        sb.append("bandingkan rute-rute tersebut, rekomendasikan satu rute beserta alasannya, ")
-        sb.append("lalu beri satu tips keselamatan singkat sesuai moda ($modeLabel). Hanya gunakan data di atas, jangan mengarang kejadian atau lokasi.")
-        return sb.toString()
-    }
-
-    private fun localSummary(): String {
-        val best = lastOptions.maxByOrNull { it.score } ?: return ""
-        val bestNo = lastOptions.indexOf(best) + 1
-        val sb = StringBuilder("Rute $bestNo paling aman dengan skor ${best.score}")
-        if (best.nearby == 0) sb.append(" dan tidak ada laporan titik rawan di dekat rute")
-        else {
-            val detail = best.counts.entries.joinToString(", ") { "${it.key}: ${it.value}" }
-            sb.append(", dengan ${best.nearby} laporan rawan ($detail)")
-        }
-        if (best.safeHavensCount > 0) sb.append(" serta melewati ${best.safeHavensCount} titik aman (pos satpam/minimarket 24 jam).")
-        else sb.append(".")
-        return sb.toString()
-    }
-
-    private fun showAiCard(title: String, body: String) {
-        tvAiTitle.text = title
-        tvAi.text = body
-        aiCard.visibility = View.VISIBLE
-    }
-
-    private fun askAi() {
-        if (lastOptions.isEmpty()) return
-        val token = ++aiToken
-        enableBtn(btnAi, false)
-        aiCard.visibility = View.GONE
-        aiLoading.visibility = View.VISIBLE
-
-        GeminiClient.ask(
-            buildPrompt(),
-            onResult = { text ->
-                if (token == aiToken) {
-                    if (!photoBusy) aiLoading.visibility = View.GONE
-                    enableBtn(btnAi, true)
-                    showAiCard("Rekomendasi AI Gemini", text)
-                }
-            },
-            onError = { msg ->
-                if (token == aiToken) {
-                    if (!photoBusy) aiLoading.visibility = View.GONE
-                    enableBtn(btnAi, true)
-                    showAiCard("Analisis Rute", "${localSummary()}\n\n(Catatan koneksi AI: $msg)")
+    private fun buildScoredOption(label: String, pts: List<GeoPoint>, distKm: Double, isSafe: Boolean): RouteOption {
+        var score = if (isSafe) 92 else 74
+        for (rep in reports) {
+            val rp = GeoPoint(rep.lat, rep.lon)
+            if (pts.any { distanceMeters(it, rp) < 180.0 }) {
+                score -= when (rep.category) {
+                    "Rawan" -> 12
+                    "Gelap" -> 8
+                    "Sepi" -> 6
+                    else -> 4
                 }
             }
-        )
-    }
-
-    private fun startPhoto() {
-        if (photoBusy) return
-        val loc = myLocationOverlay?.myLocation
-        photoPoint = if (loc != null && loc.latitude < -6.0 && loc.latitude > -8.5) {
-            GeoPoint(loc.latitude, loc.longitude)
-        } else currentOriginPoint
-
-        val values = android.content.ContentValues().apply {
-            put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "safeway_${System.currentTimeMillis()}.jpg")
-            put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
         }
-        val uri = contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return
-        photoUri = uri
-        try {
-            takePhoto.launch(uri)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Tidak bisa membuka kamera", Toast.LENGTH_SHORT).show()
-            Thread { deletePhoto(uri) }.start()
+        score = score.coerceIn(45, 98)
+
+        val speedKmh = when (travelMode) {
+            "Jalan Kaki" -> 4.8
+            "Sepeda" -> 13.5
+            else -> 26.0
         }
+        val mins = ((distKm / speedKmh) * 60.0).roundToInt().coerceAtLeast(3)
+        val summary = if (isSafe) "Melewati pos satpam & minimarket terang" else "Jalur langsung terpendek"
+        return RouteOption(label, pts, distKm, mins, score, summary, isSafe)
     }
 
-    private fun deletePhoto(uri: Uri) {
-        try { contentResolver.delete(uri, null, null) } catch (e: Exception) { }
-    }
-
-    private fun encodePhoto(uri: Uri): String? {
-        return try {
-            val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, bounds) }
-            var sample = 1
-            val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
-            while (maxSide / sample > 1600) sample *= 2
-
-            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = sample }
-            val bmp = contentResolver.openInputStream(uri)?.use { android.graphics.BitmapFactory.decodeStream(it, null, opts) } ?: return null
-            val scale = 1024f / maxOf(bmp.width, bmp.height)
-            val scaled = if (scale < 1f) android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * scale).toInt(), (bmp.height * scale).toInt(), true) else bmp
-            val out = java.io.ByteArrayOutputStream()
-            scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 75, out)
-            android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
-        } catch (e: Exception) { null }
-    }
-
-    private fun photoPrompt(): String {
-        return "Kamu membantu aplikasi keselamatan pejalan kaki di Surabaya. " +
-                "Nilai HANYA kondisi fisik jalan yang terlihat di foto: pencahayaan, keramaian, dan permukaan jalan.\n" +
-                "Jawab dengan tepat dua baris, tanpa tambahan lain:\n" +
-                "KATEGORI: <pilih satu: Jalan gelap | Sepi | Jalan rusak | Tidak ada masalah | Foto tidak jelas>\n" +
-                "ALASAN: <satu kalimat bahasa Indonesia berdasarkan apa yang terlihat>"
-    }
-
-    private fun analyzePhoto(uri: Uri) {
-        photoBusy = true
-        enableBtn(btnPhoto, false)
-        aiCard.visibility = View.GONE
-        aiLoading.visibility = View.VISIBLE
-
-        Thread {
-            val b64 = encodePhoto(uri)
-            deletePhoto(uri)
-            runOnUiThread {
-                if (b64 == null) {
-                    finishPhoto()
-                    showInfo("Foto gagal diproses", "Coba ambil foto lagi.")
-                } else {
-                    GeminiClient.ask(
-                        photoPrompt(),
-                        onResult = { text -> finishPhoto(); handlePhotoResult(text) },
-                        onError = { msg -> finishPhoto(); showInfo("AI belum bisa menganalisis foto", msg) },
-                        imageBase64 = b64
-                    )
-                }
+    private fun checkHazardProximity(pos: GeoPoint) {
+        if (!isNavigating) return
+        val near = reports.firstOrNull { distanceMeters(pos, GeoPoint(it.lat, it.lon)) < 120.0 }
+        val now = System.currentTimeMillis()
+        if (near != null && now - lastVibrateMs > 15_000L) {
+            lastVibrateMs = now
+            val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vib?.vibrate(VibrationEffect.createOneShot(350, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                @Suppress("DEPRECATION")
+                vib?.vibrate(350)
             }
-        }.start()
-    }
-
-    private fun finishPhoto() {
-        photoBusy = false
-        enableBtn(btnPhoto, true)
-        aiLoading.visibility = View.GONE
-    }
-
-    private fun handlePhotoResult(text: String) {
-        val lines = text.lines()
-        val catLine = lines.firstOrNull { it.trim().startsWith("KATEGORI", ignoreCase = true) } ?: ""
-        val reason = lines.firstOrNull { it.trim().startsWith("ALASAN", ignoreCase = true) }?.substringAfter(":")?.trim() ?: text.trim()
-
-        val picked: String? = when {
-            catLine.contains("gelap", ignoreCase = true) -> categories[0]
-            catLine.contains("sepi", ignoreCase = true) -> categories[1]
-            catLine.contains("rusak", ignoreCase = true) || catLine.contains("lubang", ignoreCase = true) -> categories[3]
-            else -> null
-        }
-        val point = photoPoint
-
-        if (picked != null && point != null) {
-            AlertDialog.Builder(this)
-                .setTitle("AI menilai: $picked")
-                .setMessage("$reason\n\nSimpan titik ini ke peta agar membantu mahasiswa lain yang lewat?")
-                .setPositiveButton("Simpan laporan") { _, _ ->
-                    val report = Report(point.latitude, point.longitude, picked, System.currentTimeMillis())
-                    reports.add(report)
-                    addMarker(report)
-                    saveReports()
-                    Toast.makeText(this, "Laporan tersimpan", Toast.LENGTH_SHORT).show()
-                }
-                .setNegativeButton("Jangan simpan", null)
-                .show()
-        } else {
-            showInfo("Hasil analisis foto", reason)
+            uiHandler.post {
+                Toast.makeText(this, "Perhatian: mendekati area ${near.category} (${near.title})", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
-    private fun showInfo(title: String, message: String) {
-        AlertDialog.Builder(this).setTitle(title).setMessage(message).setPositiveButton("Tutup", null).show()
-    }
-
-    private fun updateLight(lux: Float) {
-        currentLux = lux
-        val dark = lux < 10f
-        val label = when {
-            dark -> "gelap"
-            lux < 200f -> "redup"
-            else -> "terang"
-        }
-        tvSensor.text = "${lux.toInt()} lx · $label"
-        tvSensor.setTextColor(if (dark) Ui.WARN else (if (isNightMapActive) Color.parseColor("#CBD5E1") else Ui.SLATE))
-        tvSensor.background = Ui.round(
-            if (dark) ColorUtils.setAlphaComponent(Ui.WARN, 40)
-            else (if (isNightMapActive) Color.parseColor("#1E293B") else Ui.CHIP),
-            12
-        )
-        if (manualNightOverride == null) applyThemeMode(dark, manual = false)
-    }
-
-    private fun getContact(): String? = prefs.getString("sos_contact", null)
-
-    private fun askContact(onSaved: () -> Unit) {
-        val input = EditText(this)
-        input.inputType = android.text.InputType.TYPE_CLASS_PHONE
-        input.hint = "Nomor kontak darurat, mis. 0812xxxxxxx"
-        input.setText(getContact() ?: "")
+    private fun showReportChoiceDialog() {
+        val options = arrayOf("Ambil Foto Jalan + Lapor", "Lapor Cepat Tanpa Foto")
         AlertDialog.Builder(this)
-            .setTitle("Kontak darurat")
-            .setMessage("Nomor ini disimpan lokal untuk mengirim pesan SOS otomatis saat darurat.")
+            .setTitle("Lapor Kondisi Jalan")
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    openCameraSafely("report")
+                } else {
+                    showCategoryDialog(currentLocation, hasPhoto = false)
+                }
+            }
+            .show()
+    }
+
+    private fun showCategoryDialog(point: GeoPoint, hasPhoto: Boolean) {
+        val cats = arrayOf("Gelap (PJU Mati)", "Sepi (Minim Aktivitas)", "Rawan (Waspada)", "Jalan Rusak / Berlubang")
+        val cleanCats = arrayOf("Gelap", "Sepi", "Rawan", "Jalan Rusak")
+        AlertDialog.Builder(this)
+            .setTitle("Pilih Kategori Titik")
+            .setItems(cats) { _, idx ->
+                val cat = cleanCats[idx]
+                val input = EditText(this).apply {
+                    hint = "Keterangan singkat (mis. Depan gang keputih)"
+                }
+                AlertDialog.Builder(this)
+                    .setTitle("Detail Laporan ($cat)")
+                    .setView(input)
+                    .setPositiveButton("Kirim Laporan") { _, _ ->
+                        val note = input.text.toString().trim().ifEmpty {
+                            if (hasPhoto) "Dilaporkan dengan bukti foto kamera." else "Dilaporkan dari lokasi pengguna."
+                        }
+                        reports.add(
+                            0,
+                            Report(
+                                id = UUID.randomUUID().toString(),
+                                category = cat,
+                                title = "Titik $cat Sekitar ITS",
+                                description = note,
+                                lat = point.latitude,
+                                lon = point.longitude,
+                                timestamp = System.currentTimeMillis()
+                            )
+                        )
+                        saveReports()
+                        Toast.makeText(this, "Laporan berhasil ditambahkan ke peta!", Toast.LENGTH_SHORT).show()
+                        renderActivePage()
+                    }
+                    .setNegativeButton("Batal", null)
+                    .show()
+            }
+            .show()
+    }
+
+    private fun showDestinationPickerDialog() {
+        val names = quickDestinations.map { it.first }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Pilih Tujuan")
+            .setItems(names) { _, idx ->
+                val (name, _, pt) = quickDestinations[idx]
+                selectedDestination = pt
+                selectedDestinationName = name
+                computeRoutesTo(pt, name)
+                renderActivePage()
+            }
+            .show()
+    }
+
+    private fun showSosEditDialog() {
+        val input = EditText(this).apply {
+            setText(sosNumber)
+            hint = "Nomor darurat (mis. 112 atau nomor keluarga)"
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Atur Nomor Kontak Darurat SOS")
             .setView(input)
             .setPositiveButton("Simpan") { _, _ ->
-                val number = input.text.toString().trim()
-                if (number.length >= 6) {
-                    prefs.edit().putString("sos_contact", number).apply()
-                    onSaved()
-                } else Toast.makeText(this, "Nomor tidak valid", Toast.LENGTH_SHORT).show()
+                val num = input.text.toString().trim()
+                if (num.isNotEmpty()) {
+                    sosNumber = num
+                    prefs.edit().putString("sos_number", num).apply()
+                    renderActivePage()
+                }
             }
             .setNegativeButton("Batal", null)
             .show()
     }
 
-    private fun startSos(fromImpact: Boolean) {
-        if (sosDialog?.isShowing == true) return
-        if (getContact() == null) {
-            askContact { startSos(fromImpact) }
-            return
-        }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle(if (fromImpact) "Guncangan keras terdeteksi!" else "Kirim SOS Darurat?")
-            .setMessage("SOS dikirim dalam 10 detik...")
-            .setCancelable(false)
-            .setPositiveButton("Kirim sekarang") { _, _ -> sosTimer?.cancel(); sendSos() }
-            .setNegativeButton("Batalkan, saya aman") { _, _ -> sosTimer?.cancel() }
-            .create()
-        dialog.show()
-        sosDialog = dialog
-
-        sosTimer?.cancel()
-        sosTimer = object : android.os.CountDownTimer(10000, 1000) {
-            override fun onTick(ms: Long) { dialog.setMessage("SOS dikirim dalam ${ms / 1000 + 1} detik...") }
-            override fun onFinish() { if (dialog.isShowing) { dialog.dismiss(); sendSos() } }
-        }.start()
+    private fun triggerSos() {
+        AlertDialog.Builder(this)
+            .setTitle("Panggilan Darurat SOS")
+            .setMessage("Hubungi nomor darurat ($sosNumber) sekarang?")
+            .setPositiveButton("Hubungi $sosNumber") { _, _ ->
+                try {
+                    val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$sosNumber"))
+                    startActivity(intent)
+                } catch (_: Exception) {
+                    Toast.makeText(this, "Aplikasi telepon tidak tersedia di perangkat ini.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
-    private fun sendSos() {
-        val number = getContact() ?: return
-        val loc = myLocationOverlay?.myLocation
-        val link = if (loc != null && loc.latitude < -6.0 && loc.latitude > -8.5) {
-            "https://maps.google.com/?q=${loc.latitude},${loc.longitude}"
-        } else "https://maps.google.com/?q=-7.2797,112.7975"
-        val text = "SOS! Saya butuh bantuan segera. Posisi saya saat ini: $link (Dikirim via SafeWay)"
-        try {
-            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$number"))
-            intent.putExtra("sms_body", text)
-            startActivity(intent)
-        } catch (e: Exception) {
-            Toast.makeText(this, "Tidak ada aplikasi SMS di HP ini", Toast.LENGTH_LONG).show()
-        }
+    private fun distanceMeters(a: GeoPoint, b: GeoPoint): Double {
+        val r = 6371000.0
+        val dLat = Math.toRadians(b.latitude - a.latitude)
+        val dLon = Math.toRadians(b.longitude - a.longitude)
+        val sinLat = sin(dLat / 2)
+        val sinLon = sin(dLon / 2)
+        val h = sinLat * sinLat + cos(Math.toRadians(a.latitude)) * cos(Math.toRadians(b.latitude)) * sinLon * sinLon
+        return 2 * r * atan2(sqrt(h), sqrt(1 - h))
     }
 
-    override fun onResume() {
-        super.onResume()
-        map.onResume()
-        myLocationOverlay?.enableMyLocation()
-        sensors?.start()
-    }
-
-    override fun onPause() {
-        super.onPause()
-        map.onPause()
-        myLocationOverlay?.disableMyLocation()
-        sensors?.stop()
+    private fun formatTime(ts: Long): String {
+        return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
     }
 }

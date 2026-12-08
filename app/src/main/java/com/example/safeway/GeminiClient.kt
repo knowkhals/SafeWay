@@ -1,123 +1,114 @@
 package com.example.safeway
 
+import android.graphics.Bitmap
 import android.os.Handler
 import android.os.Looper
-import android.util.Log
+import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.IOException
+import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
-import java.net.SocketTimeoutException
 import java.net.URL
+import java.util.concurrent.Executors
 
 object GeminiClient {
+    private val executor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
 
-    // Urutan model yang dicoba.
-    private val MODELS = listOf("gemini-2.0-flash", "gemini-1.5-flash")
-
-    private val main = Handler(Looper.getMainLooper())
-
-    fun ask(
-        prompt: String,
-        onResult: (String) -> Unit,
-        onError: (String) -> Unit,
-        imageBase64: String? = null
+    fun askSafetyAssistant(
+        userPrompt: String,
+        image: Bitmap? = null,
+        contextSummary: String = "",
+        onResult: (String) -> Unit
     ) {
-        Thread {
-            var success: String? = null
-            var lastError = "tidak diketahui"
-            var stopAll = false
+        val apiKey = Secrets.GEMINI_API_KEY
+        if (apiKey.isBlank() || apiKey.startsWith("ISI_")) {
+            mainHandler.post {
+                onResult("API Key Gemini belum diisi di Secrets.kt. Isi GEMINI_API_KEY terlebih dahulu untuk menggunakan asisten AI.")
+            }
+            return
+        }
 
-            for (model in MODELS) {
-                var attempt = 0
-                while (attempt < 2 && success == null && !stopAll) {
-                    attempt++
-                    var retry = false
-                    try {
-                        val url = URL(
-                            "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-                        )
+        executor.execute {
+            try {
+                val systemInstruction =
+                    "Kamu adalah SafeWay AI, asisten keselamatan perjalanan mahasiswa kampus ITS Surabaya. " +
+                            "Berikan jawaban singkat, praktis, ramah, dan langsung ke poin keselamatan rute, " +
+                            "penerangan jalan, serta pos aman 24 jam di Surabaya. Konteks sekitar saat ini: $contextSummary"
 
-                        val parts = JSONArray()
-                        if (imageBase64 != null) {
-                            parts.put(
-                                JSONObject().put(
-                                    "inline_data",
-                                    JSONObject()
-                                        .put("mime_type", "image/jpeg")
-                                        .put("data", imageBase64)
-                                )
+                val parts = JSONArray().apply {
+                    put(JSONObject().put("text", "$systemInstruction\n\nPertanyaan pengguna: $userPrompt"))
+                    if (image != null) {
+                        val scaled = scaleBitmap(image, 768)
+                        val baos = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 82, baos)
+                        val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                        put(
+                            JSONObject().put(
+                                "inline_data",
+                                JSONObject()
+                                    .put("mime_type", "image/jpeg")
+                                    .put("data", b64)
                             )
-                        }
-                        parts.put(JSONObject().put("text", prompt))
-
-                        val body = JSONObject().put(
-                            "contents",
-                            JSONArray().put(JSONObject().put("parts", parts))
                         )
-
-                        val conn = url.openConnection() as HttpURLConnection
-                        conn.requestMethod = "POST"
-                        conn.setRequestProperty("Content-Type", "application/json")
-                        conn.setRequestProperty("x-goog-api-key", Secrets.GEMINI_API_KEY)
-                        conn.doOutput = true
-                        conn.connectTimeout = 10000
-                        conn.readTimeout = if (imageBase64 != null) 40000 else 25000
-                        conn.outputStream.use { it.write(body.toString().toByteArray()) }
-
-                        val code = conn.responseCode
-                        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                        val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-                        conn.disconnect()
-                        Log.d("SafeWayAI", "$model percobaan $attempt, HTTP $code")
-
-                        if (code in 200..299) {
-                            val resParts = JSONObject(text)
-                                .getJSONArray("candidates")
-                                .getJSONObject(0)
-                                .getJSONObject("content")
-                                .getJSONArray("parts")
-                            val sb = StringBuilder()
-                            for (i in 0 until resParts.length()) {
-                                sb.append(resParts.getJSONObject(i).optString("text"))
-                            }
-                            success = sb.toString().trim()
-                        } else {
-                            lastError = friendly(code)
-                            if (code == 400 || code == 403) stopAll = true // masalah key, model lain sama saja
-                            retry = code == 429 || code == 500 || code == 503
-                        }
-                    } catch (e: SocketTimeoutException) {
-                        lastError = "AI terlalu lama merespons"
-                        retry = true
-                    } catch (e: IOException) {
-                        lastError = "tidak bisa terhubung ke AI, cek internet"
-                        retry = true
-                    } catch (e: Exception) {
-                        Log.e("SafeWayAI", "Respons tidak terbaca", e)
-                        lastError = "respons AI tidak terbaca"
                     }
-
-                    if (success != null || !retry) break
-                    if (attempt < 2) Thread.sleep(2000)
                 }
-                if (success != null || stopAll) break
-            }
 
-            val result = success
-            if (result != null && result.isNotEmpty()) {
-                main.post { onResult(result) }
-            } else {
-                main.post { onError(lastError) }
+                val payload = JSONObject().put(
+                    "contents",
+                    JSONArray().put(JSONObject().put("parts", parts))
+                )
+
+                val endpoint =
+                    "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$apiKey"
+                val conn = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/json; charset=UTF-8")
+                }
+
+                conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+
+                val status = conn.responseCode
+                val stream = if (status in 200..299) conn.inputStream else conn.errorStream
+                val raw = stream?.bufferedReader()?.use { it.readText() } ?: ""
+
+                if (status !in 200..299) {
+                    mainHandler.post {
+                        onResult("Gagal terhubung ke Gemini AI (HTTP $status). Coba lagi beberapa saat.")
+                    }
+                    return@execute
+                }
+
+                val json = JSONObject(raw)
+                val text = json.optJSONArray("candidates")
+                    ?.optJSONObject(0)
+                    ?.optJSONObject("content")
+                    ?.optJSONArray("parts")
+                    ?.optJSONObject(0)
+                    ?.optString("text")
+                    ?.trim()
+                    ?: "Maaf, SafeWay AI belum menerima respons yang jelas."
+
+                mainHandler.post { onResult(text) }
+            } catch (e: Exception) {
+                mainHandler.post {
+                    onResult("Koneksi ke SafeWay AI terganggu: ${e.localizedMessage ?: "Periksa internet kamu"}")
+                }
             }
-        }.start()
+        }
     }
 
-    private fun friendly(code: Int): String = when (code) {
-        429 -> "kuota AI gratis sedang habis, coba lagi beberapa menit lagi"
-        404 -> "model AI tidak tersedia untuk project ini"
-        400, 403 -> "API key bermasalah atau project dibatasi"
-        500, 503 -> "server AI sedang sibuk"
-        else -> "error $code"
+    private fun scaleBitmap(src: Bitmap, maxDim: Int): Bitmap {
+        val ratio = minOf(maxDim.toFloat() / src.width, maxDim.toFloat() / src.height)
+        if (ratio >= 1f) return src
+        return Bitmap.createScaledBitmap(
+            src,
+            (src.width * ratio).toInt().coerceAtLeast(1),
+            (src.height * ratio).toInt().coerceAtLeast(1),
+            true
+        )
     }
 }
