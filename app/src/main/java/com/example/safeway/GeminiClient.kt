@@ -34,7 +34,9 @@ object GeminiClient {
                 val systemInstruction =
                     "Kamu adalah SafeWay AI, asisten keselamatan perjalanan mahasiswa kampus ITS Surabaya. " +
                             "Berikan jawaban singkat, praktis, ramah, dan langsung ke poin keselamatan rute, " +
-                            "penerangan jalan, serta pos aman 24 jam di Surabaya. Konteks sekitar saat ini: $contextSummary"
+                            "penerangan jalan, serta pos aman 24 jam di Surabaya. " +
+                            "PENTING: Tuliskan jawaban dalam bentuk teks polos yang rapi dan mudah dibaca TANPA menggunakan tanda bintang (** atau ***), simbol hashtag (#), atau format markdown lainnya. " +
+                            "Konteks sekitar saat ini: $contextSummary"
 
                 val parts = JSONArray().apply {
                     put(JSONObject().put("text", "$systemInstruction\n\nPertanyaan pengguna: $userPrompt"))
@@ -99,6 +101,16 @@ object GeminiClient {
                 }
             }
         }
+    }
+
+    fun analyzeRoadPhoto(
+        image: Bitmap,
+        promptFacts: String,
+        contextSummary: String = "",
+        onResult: (String) -> Unit
+    ) {
+        val userPrompt = "Tolong analisis foto kondisi jalan ini. Data sensor HP: $promptFacts. Berikan penilaian tingkat keselamatan, penerangan jalan, serta saran praktis untuk pengguna."
+        askSafetyAssistant(userPrompt, image, contextSummary, onResult)
     }
 
     private fun scaleBitmap(src: Bitmap, maxDim: Int): Bitmap {

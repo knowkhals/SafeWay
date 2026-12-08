@@ -59,6 +59,12 @@ data class ChatMessage(
     val time: String
 )
 
+data class EmergencyContact(
+    val id: String,
+    val name: String,
+    val phone: String
+)
+
 data class WeatherInfo(
     val tempCelsius: Int,
     val condition: String,

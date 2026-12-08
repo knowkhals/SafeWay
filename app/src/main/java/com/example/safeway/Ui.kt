@@ -1,6 +1,7 @@
 package com.example.safeway
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
@@ -8,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.View
@@ -87,7 +89,6 @@ object Ui {
             shape = GradientDrawable.RECTANGLE
             cornerRadius = radiusDp * ctx.resources.displayMetrics.density
             setColor(fillColor)
-            // efek kaca: kartu berstroke dibuat bergradasi tembus pandang
             val glass = strokeWidthDp > 0f && (fillColor == Color.WHITE || fillColor == Color.parseColor("#17261E"))
             if (glass) {
                 val rgb = fillColor and 0x00FFFFFF
@@ -132,17 +133,68 @@ object Ui {
         }
     }
 
+    fun createMarkerDrawable(ctx: Context, type: String, tint: Int, sizeDp: Int = 36, filled: Boolean = false): BitmapDrawable {
+        val sizePx = dp(ctx, sizeDp.toFloat())
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F4F8F5"); style = Paint.Style.FILL }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tint; style = Paint.Style.STROKE; strokeWidth = dp(ctx, 2.5f).toFloat() }
+        val radius = sizePx / 2f - 3f
+        if (filled) {
+            // Pos Aman: kotak membulat terisi, beda dari pin laporan yang bulat
+            bgPaint.color = tint
+            canvas.drawRoundRect(2f, 2f, sizePx - 2f, sizePx - 2f, sizePx * .28f, sizePx * .28f, bgPaint)
+        } else canvas.drawCircle(sizePx / 2f, sizePx / 2f, radius, bgPaint)
+        if (!filled) canvas.drawCircle(sizePx / 2f, sizePx / 2f, radius, strokePaint)
+
+        val innerSize = (sizePx * 0.62f).toInt()
+        val offset = (sizePx - innerSize) / 2f
+        canvas.save()
+        canvas.translate(offset, offset)
+        val view = VectorIconView(ctx, type, if (filled) Color.WHITE else tint)
+        view.layout(0, 0, innerSize, innerSize)
+        view.draw(canvas)
+        canvas.restore()
+
+        return BitmapDrawable(ctx.resources, bitmap)
+    }
+
+    fun reportColor(category: String): Int = Color.parseColor(
+        when (category) {
+            "Gelap" -> "#2D6A4F"
+            "Sepi" -> "#40916C"
+            "Rawan" -> "#1B4332"
+            else -> "#52B788"
+        }
+    )
+
+    // Siluet perempuan: emerald di atas sage
+    class FemaleAvatar : android.graphics.drawable.Drawable() {
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+        override fun draw(canvas: Canvas) {
+            canvas.save()
+            canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
+            canvas.scale(bounds.width() / 100f, bounds.height() / 100f)
+            canvas.clipPath(Path().apply { addCircle(50f, 50f, 50f, Path.Direction.CW) })
+            p.color = Color.parseColor("#D8F3DC")
+            canvas.drawCircle(50f, 50f, 50f, p)
+            p.color = Color.parseColor("#2D6A4F")
+            canvas.drawRoundRect(25f, 17f, 75f, 74f, 25f, 25f, p)
+            canvas.drawOval(18f, 69f, 82f, 128f, p)
+            p.color = Color.parseColor("#95C7A8")
+            canvas.drawCircle(50f, 44f, 18f, p)
+            p.color = Color.parseColor("#2D6A4F")
+            canvas.drawOval(30f, 22f, 66f, 36f, p)
+            canvas.restore()
+        }
+        override fun setAlpha(alpha: Int) {}
+        override fun setColorFilter(filter: android.graphics.ColorFilter?) {}
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
+
     class HeroBannerView(ctx: Context) : View(ctx) {
         private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val decorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.FILL
-            color = Color.argb(26, 255, 255, 255)
-        }
-        private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = dp(ctx, 2f).toFloat()
-            color = Color.argb(38, 216, 243, 220)
-        }
         private val rect = RectF()
         private val radiusPx = dp(ctx, 22f).toFloat()
 
@@ -170,12 +222,9 @@ object Ui {
             canvas.clipPath(clipPath)
 
             fun fill(c: String) = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor(c) }
-            // bulan
             canvas.drawCircle(w * .86f, h * .17f, h * .09f, fill("#FFE8A3"))
-            // bukit
             canvas.drawOval(RectF(-w * .25f, h * .66f, w * .65f, h * 1.5f), fill("#52B788"))
             canvas.drawOval(RectF(w * .35f, h * .58f, w * 1.3f, h * 1.5f), fill("#2D6A4F"))
-            // pohon pinus
             val pine = fill("#143D2B")
             for ((x, s) in listOf(.70f to .26f, .94f to .38f, .62f to .17f)) {
                 val base = h * .80f
@@ -184,11 +233,9 @@ object Ui {
                     lineTo(w * x - h * s * .3f, base); close()
                 }, pine)
             }
-            // lampu jalan
             canvas.drawCircle(w * .82f, h * .46f, h * .13f, fill("#33FFE8A3"))
             canvas.drawRect(w * .82f - 4f, h * .46f, w * .82f + 4f, h * .86f, pine)
             canvas.drawCircle(w * .82f, h * .46f, h * .035f, fill("#FFE8A3"))
-            // jalan pulang
             canvas.drawPath(Path().apply {
                 moveTo(w * .48f, h); quadTo(w * .64f, h * .80f, w * .86f, h * .78f)
                 lineTo(w * .89f, h * .80f); quadTo(w * .74f, h * .86f, w * .70f, h); close()
@@ -339,7 +386,7 @@ object Ui {
                     canvas.drawCircle(cx, h * 0.72f, w * 0.04f, fillPaint)
                 }
 
-                "user" -> {
+                "user", "profile_female" -> {
                     canvas.drawCircle(cx, h * 0.34f, w * 0.18f, strokePaint)
                     val arc = RectF(w * 0.20f, h * 0.58f, w * 0.80f, h * 0.98f)
                     canvas.drawArc(arc, 180f, 180f, false, strokePaint)
@@ -395,6 +442,43 @@ object Ui {
                         close()
                     }
                     canvas.drawPath(p, fillPaint)
+                }
+
+                // 4 Kategori Laporan Khusus
+                "report_gelap" -> {
+                    // Bulan sabit & lampu padam
+                    canvas.drawArc(RectF(w * 0.20f, h * 0.15f, w * 0.80f, h * 0.75f), 200f, 240f, false, strokePaint)
+                    canvas.drawCircle(cx, h * 0.75f, w * 0.12f, strokePaint)
+                    canvas.drawLine(cx, h * 0.63f, cx, h * 0.87f, strokePaint)
+                }
+
+                "report_sepi" -> {
+                    // Siluet orang tunggal / sunyi
+                    canvas.drawCircle(cx, h * 0.26f, w * 0.15f, fillPaint)
+                    canvas.drawRoundRect(RectF(w * 0.32f, h * 0.46f, w * 0.68f, h * 0.85f), w * 0.08f, w * 0.08f, fillPaint)
+                    canvas.drawLine(w * 0.24f, h * 0.55f, w * 0.14f, h * 0.75f, strokePaint)
+                    canvas.drawLine(w * 0.76f, h * 0.55f, w * 0.86f, h * 0.75f, strokePaint)
+                }
+
+                "report_rawan" -> {
+                    // Tanda bahaya / peringatan segitiga
+                    val p = Path().apply {
+                        moveTo(cx, h * 0.12f)
+                        lineTo(w * 0.90f, h * 0.88f)
+                        lineTo(w * 0.10f, h * 0.88f)
+                        close()
+                    }
+                    canvas.drawPath(p, strokePaint)
+                    canvas.drawLine(cx, h * 0.38f, cx, h * 0.62f, strokePaint)
+                    canvas.drawCircle(cx, h * 0.75f, w * 0.04f, fillPaint)
+                }
+
+                "report_rusak" -> {
+                    // Jalan retak / berlubang
+                    canvas.drawLine(w * 0.10f, h * 0.50f, w * 0.35f, h * 0.60f, strokePaint)
+                    canvas.drawLine(w * 0.35f, h * 0.60f, w * 0.60f, h * 0.40f, strokePaint)
+                    canvas.drawLine(w * 0.60f, h * 0.40f, w * 0.90f, h * 0.70f, strokePaint)
+                    canvas.drawLine(w * 0.45f, h * 0.60f, w * 0.52f, h * 0.82f, strokePaint)
                 }
 
                 else -> {

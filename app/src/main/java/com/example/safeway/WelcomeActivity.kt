@@ -72,11 +72,10 @@ class WelcomeActivity : AppCompatActivity() {
             setPadding(0, d(top), 0, 0)
         }
         col.addView(label("SafeWay", 38f, theme.primaryDark, true, 0f))
-        col.addView(label("Pulang kampus lebih tenang", 15f, theme.primaryDark, false, 0f))
         col.addView(WelcomeArt(this), LinearLayout.LayoutParams(-1, 0, 1f))
-        col.addView(label("Pilih jalan pulang yang terang", 26f, theme.primaryDark, true, 18f))
+        col.addView(label("Smarter Routes, Safer Nights", 26f, theme.primaryDark, true, 18f))
         col.addView(label("Cek skor rute, lihat titik rawan, dan tanya AI sebelum berangkat.", 14f, theme.textSecondary, false, 8f))
-        col.addView(label("Mulai sekarang  ➜", 16f, Color.WHITE, true, 0f).apply {
+        col.addView(label("Mulai Sekarang", 16f, Color.WHITE, true, 0f).apply {
             gravity = Gravity.CENTER
             background = Ui.pill(theme.primaryDark, 32f, ctx = this@WelcomeActivity)
             setOnClickListener {
