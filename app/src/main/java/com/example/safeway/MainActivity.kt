@@ -1312,7 +1312,7 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
                     setPadding(0, Ui.dp(this@MainActivity, 2f), 0, Ui.dp(this@MainActivity, 2f))
                 })
                 card.addView(TextView(this).apply {
-                    text = "${opt.baseMinutes} mnt • ${String.format(Locale.US, "%.1f", opt.distanceKm)} km"
+                    text = "${formatDuration(opt.baseMinutes)} • ${String.format(Locale.US, "%.1f", opt.distanceKm)} km"
                     textSize = 11.5f
                     setTextColor(theme.textSecondary)
                 })
@@ -2524,5 +2524,17 @@ class MainActivity : AppCompatActivity(), SensorEventListener {
 
     private fun formatTime(ts: Long): String {
         return SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(ts))
+    }
+}
+
+private fun formatDuration(totalMinutes: Int): String {
+    val m = totalMinutes.coerceAtLeast(0)
+    val days = m / 1440
+    val hours = (m % 1440) / 60
+    val mins = m % 60
+    return when {
+        days > 0 -> if (hours > 0) "$days hari $hours jam" else "$days hari"
+        hours > 0 -> if (mins > 0) "$hours jam $mins mnt" else "$hours jam"
+        else -> "$mins mnt"
     }
 }
